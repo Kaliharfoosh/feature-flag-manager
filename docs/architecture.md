@@ -58,6 +58,10 @@ flowchart LR
     W[Lambda ffm-alert-worker]
     CW[CloudWatch metrics + alarm]
     SNS[SNS ffm-ops-alerts]
+    SNAP[S3 ffm-flag-snapshots<br/>versioned, private]
+    KMS[KMS alias/ffm-flags<br/>encrypts snapshots]
+    EB[EventBridge ffm-events<br/>rule prod-flag-change]
+    SES[SES<br/>prod key notices]
   end
 
   DB[(Neon Postgres<br/>login ffm_app)]
@@ -74,6 +78,10 @@ flowchart LR
   LF & LE & LA --> DB
   LF & LE & LA -->|alert id| Q --> W --> GH
   LF & LE & LA -->|PutMetricData| CW --> SNS
+  LF -->|snapshot| SNAP
+  LF -->|data key| KMS
+  LF -->|prod change| EB --> SNS
+  LF -->|key created / revoked| SES
   API --> DB
   API --> GH
   API --> TS
@@ -355,14 +363,14 @@ three answers side by side (`tests/env-check/check-envs.js`).
 | Edge → API | browser and client-app requests | JSON only (415), 10 kB limit, session or API key, CSRF on writes, role, zod schema, team ownership |
 | API → database | SQL | parameterised queries only; login `ffm_app` without owner rights |
 | API → GitHub / Turnstile | outbound HTTPS | tokens from environment variables or Secrets Manager; timeouts; failures never break the request |
-| Lambda → AWS services (Floci) | Secrets Manager, SQS, CloudWatch | one IAM role per function, exact resource ARNs ([`infra/iam/README.md`](../infra/iam/README.md)) |
+| Lambda → AWS services (Floci) | Secrets Manager, SQS, CloudWatch, S3 snapshots, KMS, EventBridge, SES | one IAM role per function, exact resource ARNs ([`infra/iam/README.md`](../infra/iam/README.md)) |
 | Developer machine → repo | code | CI: tests, migrations, gitleaks over the full history, npm audit; `protect-main` ruleset |
 
 ## 7. AWS services per student (Floci)
 
 | Student | Counted services | What they do |
 |---|---|---|
-| S1 Youssef | S3 snapshots, KMS, EventBridge | planned: versioned, encrypted flag history and restore; prod changes as events |
+| S1 Youssef | S3 snapshots, KMS, EventBridge | `ffm-flag-snapshots`: a versioned, private copy of each flag after every change, for the history page and restore; each snapshot encrypted with a data key from `alias/ffm-flags`; `prod` changes sent to bus `ffm-events`, whose rule forwards them to SNS `ffm-ops-alerts`. Plus SES: Admins are e-mailed when a `prod` API key is created or revoked. Built by `s1-flags.sh` |
 | S2 Habiba | API Gateway, Secrets Manager, Lambda `ffm-eval-fn` | the route table and evaluation throttle for every function; one secret per function with a resource policy; S2's own function |
 | S3 Ebrahim | SQS (+ DLQ), CloudWatch, SNS | the alert outbox and its worker; security metrics and the failed-login alarm; alarm delivery |
 

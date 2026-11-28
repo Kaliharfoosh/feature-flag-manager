@@ -56,9 +56,12 @@ and S3's SNS topic are ready. The final read-only command writes
 without secret values. Run it again to refresh the evidence after any deployment.
 Run `s2-website.sh` after frontend changes to rebuild the hosted site.
 
-Run `s1-flags.sh` after `s2-lambdas.sh` and `s3-audit.sh`. If Habiba reruns `s2-lambdas.sh`, run
-`s1-flags.sh` again afterward to restore S1's Lambda settings and permissions. The S1 script
-preserves unrelated environment variables and attaches a separate SES policy to `ffm-flags-role`.
+Run `s1-flags.sh` after `s2-lambdas.sh` and `s3-audit.sh` the first time. After that the scripts
+can be re-run in any order: `s2-lambdas.sh` reads S1's settings back from `ffm-flags-fn`
+(`SNAPSHOT_BUCKET`, `SNAPSHOT_KMS_KEY`, `EVENT_BUS_NAME`, `S1_AWS_ENDPOINT`, `SES_FROM_ADDRESS`)
+and keeps them, the same way it keeps S3's queue settings, and it never touches S1's IAM policies
+(`ffm-s1-cloud`, `ffm-s1-ses`). The S1 script in turn preserves every other environment variable
+and attaches its policies to `ffm-flags-role` under their own names.
 SES identities are verified only inside Floci; no real email is sent.
 
 **Every run deploys**: it rebuilds `build/lambda.zip` and uploads it to all three functions, so

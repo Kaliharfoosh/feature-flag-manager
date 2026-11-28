@@ -75,6 +75,27 @@ TMP="build/tmp-s2-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+# Reads a function's current environment (JSON on stdin) and prints S1's settings as
+# ",NAME=value" pieces for the --environment shorthand. Empty when s1-flags.sh has not run yet.
+KEEP_S1_VARS="$TMP/keep-s1-vars.js"
+cat > "$KEEP_S1_VARS" <<'NODE'
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; }).on('end', () => {
+  const vars = JSON.parse(input.trim() || 'null') || {};
+  const keep = ['SNAPSHOT_BUCKET', 'SNAPSHOT_KMS_KEY', 'EVENT_BUS_NAME', 'S1_AWS_ENDPOINT', 'SES_FROM_ADDRESS'];
+  const kept = [];
+  for (const name of keep) {
+    const value = vars[name];
+    if (!value) continue;
+    // The shorthand cannot carry these characters; skip the value and say so (re-run s1-flags.sh).
+    if (/[,{}=\s]/.test(value)) { console.error(`  (not kept: ${name} has a character the CLI shorthand cannot carry)`); continue; }
+    kept.push(name);
+  }
+  if (kept.length) console.error(`  keeping S1 settings: ${kept.join(', ')}`);
+  process.stdout.write(kept.map((name) => `,${name}=${vars[name]}`).join(''));
+});
+NODE
+
 echo "=== [0/6] Checks ==="
 command -v aws >/dev/null || { echo "AWS CLI not found. Install it first."; exit 1; }
 awsl sts get-caller-identity >/dev/null 2>&1 \
@@ -166,8 +187,19 @@ JSON
   local login_vars=""
   [ "$service" = flags ] && \
     login_vars=",NODE_ENV=development,TURNSTILE_SITE_KEY=${TURNSTILE_TEST_SITE_KEY},TURNSTILE_SECRET_KEY=${TURNSTILE_TEST_SECRET_KEY}"
-  local env_vars="Variables={SECRET_ID=${secret},CORS_ORIGINS=${WEB_ORIGIN}${s3_vars}${login_vars}}"
-  if awsl lambda get-function --function-name "$fn" >/dev/null 2>&1; then
+  # S1's settings from s1-flags.sh (snapshot bucket, KMS key, event bus, SES sender) exist only on
+  # the function itself, so read them back and keep them. Without this, a re-run of this script
+  # switched off flag history, restore, prod events and key e-mails until s1-flags.sh ran again.
+  # (S1's IAM policies ffm-s1-cloud / ffm-s1-ses survive anyway: this script only rewrites
+  # "<fn>-access".)
+  local exists=0 s1_vars=""
+  awsl lambda get-function --function-name "$fn" >/dev/null 2>&1 && exists=1
+  if [ "$exists" = 1 ]; then
+    s1_vars=$(awsl lambda get-function-configuration --function-name "$fn" \
+      --query Environment.Variables --output json | node "$KEEP_S1_VARS")
+  fi
+  local env_vars="Variables={SECRET_ID=${secret},CORS_ORIGINS=${WEB_ORIGIN}${s3_vars}${login_vars}${s1_vars}}"
+  if [ "$exists" = 1 ]; then
     awsl lambda update-function-code --function-name "$fn" --zip-file fileb://build/lambda.zip >/dev/null
     awsl lambda wait function-updated --function-name "$fn" 2>/dev/null || true
     awsl lambda update-function-configuration --function-name "$fn" \
