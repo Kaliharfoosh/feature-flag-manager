@@ -15,13 +15,14 @@ Terminal images show the **real command and its real output**, captured on 27 No
 | `s2-06-secrets.png` | §6.1 Secrets Manager | One secret per function (names and descriptions only) |
 | `s2-06-secret-policy.png` | §6.1 Secrets Manager, §8 | Resource policy: only `ffm-eval-role` may read `ffm/eval-db` |
 | `s2-06-selftest.png` | §6, §13 | `s2-lambdas.sh` self-test: each Lambda reaches Neon through its own secret (`db: ok`), and API Gateway sends 9 paths to the right Lambda (`X-Served-By`) |
-| `s2-06-website-selftest.png` | §6 | `s2-website.sh`: frontend built with the gateway address, uploaded to S3, 6 checks ok (site, deep link, API address, bot check, CORS, login config) |
+| `s2-06-website-selftest.png` | §6, §8, ST-21 | `s2-website.sh` (re-captured 28 Nov 2026 after PR #88): frontend built with the gateway address, uploaded to S3, 9 checks ok (site, deep link, API address, bot check, bucket encryption, all files encrypted, CORS allows our site, CORS refuses other sites, login config) |
 | `s2-06-website-bucket.png` | §6 | Bucket `ffm-web`: website configuration and the uploaded files |
 | `s2-06-floci-website-login.png` | §6 | The React frontend served from the S3 website on Floci (`http://ffm-web.s3-website.localhost.floci.io:4566`); status bar shows the API and database healthy |
 | `s2-06-vercel-health.png` | §6.2 | Live health check `https://feature-flag-manager-cyan.vercel.app/api/v1/health`: database ok, all three services, the deployed commit |
 | `s2-06-vercel-login.png` | §6.2 | The live site's sign-in page |
 | `s2-03-acme-store.png` | §3, §13 | The external client (Acme Store, `ffm-demo-shop.vercel.app`) with flag names shown: 10 of 28 features on for shopper u-981 in staging |
 | `s2-08-iam-eval-role.png` | §8 least privilege | `ffm-eval-role` may read only its own secret and write only its own log group |
+| `s2-08-web-encryption.png` | §8 encryption at rest | Bucket `ffm-web` on Floci, 28 Nov 2026: default encryption SSE-S3 (AES-256) and all 5 stored files `AES256`. Output: `evidence/test-results/s2-cors-encryption-floci.txt` |
 | `s2-08-hsts.png` | §8 secure transport, ST-14 | Live response headers: HSTS, CSP, nosniff, frame-options, referrer and permissions policy |
 | `s2-11-eval-logs.png` | §11 | CloudWatch Logs of `ffm-eval-fn`: structured lines with request id, method, path, status and time; no keys |
 | `s2-12-unauth-401.png` | §12 ST-01 (API) | No API key / no session: 401 from the right Lambda, for an evaluation, a rollout and `/keys` |
@@ -29,6 +30,9 @@ Terminal images show the **real command and its real output**, captured on 27 No
 | `s2-12-envs.png` | §12 ST-06, §13 | Same user and flags with dev, staging and prod keys on the live API: each key gets its own environment's answers (25, 10 and 7 of 28 on) |
 | `s2-12-envs-live.png` | §5, §12 ST-06, §13 | Re-run on 28 Nov 2026 (30 store flags): dev 25, staging 10, prod 7 of 30 on; same request, only the key changes. Output: `evidence/test-results/live-env-check.txt` |
 | `s2-12-env-isolation.png` | §5, §12 ST-06 | Live API, 28 Nov 2026: one flag (`gift-wrap`) answers `dev` on / `staging` off / `prod` on; a key that asks for another environment gets `400 VALIDATION_ERROR`; no key or a made-up key gets `401`. Output: `evidence/test-results/live-env-isolation.txt` |
+| `s2-12-cors-st21.png` | §12 ST-21 | CORS on Floci, 28 Nov 2026: the login preflight from our S3 website gets `access-control-allow-origin` with its exact address; from `https://evil.example` (preflight and `GET /health`) it gets none |
+| `s2-12-cors-livecheck.png` | §12 ST-03/04/05/21 | `s2-live-check.js` against the Floci API: 10 of 10 PASS, including ST-21a/b (no allow-origin for `https://evil.example`) |
+| `s2-12-cors-unit.png` | §12 ST-21, S2 statement | `backend/__tests__/cors.test.js`: 19 checks, including look-alike addresses, `null` and the Vercel case (CORS off) |
 | `s2-14-docker.png` | §14 cost | The Floci deployment runs locally in Docker: Floci, Floci Dash and one container per Lambda |
 | `s2-stmt-tests.png` | S2 statement (tests) | Rollouts & Evaluations tests without a database: 5 suites, 98 tests passed |
 
