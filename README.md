@@ -124,11 +124,15 @@ npm --prefix frontend install
 cp .env.example .env        # fill in the values (only the names are committed)
 ```
 
-Generate a session secret:
+`.env.example` lists every environment variable the project reads, with what each one does. Only four are required to run locally; everything else is optional and switches on one feature (GitHub issues, the AWS services on Floci, load tests):
 
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
+| Variable | Required | What to put |
+|---|---|---|
+| `DATABASE_URL` | yes | A PostgreSQL 16+ connection string: Neon, or a local Docker database (`docker run -d --name ffm-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=ffm -p 5432:5432 postgres:17`, then `postgres://postgres:postgres@localhost:5432/ffm`) |
+| `SESSION_SECRET` | yes | 32+ random characters: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `API_KEY_PEPPER` | yes | 32+ random characters: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. Without it every API key is refused (503) |
+| `SEED_PASSWORD` | yes | The password `npm run seed` gives `admin@acme.test`, `dev@acme.test` and `admin@globex.test` |
+| `NODE_ENV` | already set | `development` uses Cloudflare's Turnstile test keys, so you can sign in locally |
 
 Then set up the database and start both apps:
 
@@ -140,6 +144,10 @@ npm run dev:web    # frontend on http://localhost:5173 (proxies /api to :3000)
 ```
 
 Open http://localhost:5173/api/v1/health and expect `{"status":"ok","db":"ok",...}`.
+
+Sign in at http://localhost:5173 as `admin@acme.test` (Admin) or `dev@acme.test` (Developer) with your `SEED_PASSWORD`. `npm run seed:key` prints an API key for client evaluations.
+
+`npm test` does not read `.env`. To include the database tests, pass the database on the command line: `DATABASE_URL=postgres://... npm test` (use a throwaway database: the tests roll back their own changes, but they need a migrated schema).
 
 <details>
 <summary>More scripts</summary>
