@@ -33,6 +33,11 @@ Terminal images show the **real command and its real output**, captured on 27 No
 | `s2-12-cors-st21.png` | §12 ST-21 | CORS on Floci, 28 Nov 2026: the login preflight from our S3 website gets `access-control-allow-origin` with its exact address; from `https://evil.example` (preflight and `GET /health`) it gets none |
 | `s2-12-cors-livecheck.png` | §12 ST-03/04/05/21 | `s2-live-check.js` against the Floci API: 10 of 10 PASS, including ST-21a/b (no allow-origin for `https://evil.example`) |
 | `s2-12-cors-unit.png` | §12 ST-21, S2 statement | `backend/__tests__/cors.test.js`: 19 checks, including look-alike addresses, `null` and the Vercel case (CORS off) |
+| `s2-08-pepper-before.png` | §8, ST-29 | Neon right after the pepper merge (28 Nov 2026): all 19 API keys still `sha256` (plain SHA-256), no key used yet |
+| `s2-12-pepper-live.png` | §12 ST-29, §13 | Live API: `npm run check:envs`, the first use of the dev, staging and prod keys under the new code; answers unchanged (25, 10 and 7 of 30 on) |
+| `s2-08-pepper-after.png` | §8, ST-29 | `s2-pepper-check.js`: the 3 used keys are now `hmac-sha256` (16 unused or revoked still `sha256`); stored value == HMAC(pepper from `.env`) and != plain SHA-256, so Vercel's pepper is the same; the same keys work on Floci (200 from `ffm-eval-fn`), a made-up key gets 401 |
+| `s2-08-pepper-floci-secrets.png` | §6.1 Secrets Manager, §8.3 | Field names only: `API_KEY_PEPPER` is in `ffm/flags-db` and `ffm/eval-db` (43 characters), not in `ffm/audit-db`; only `ffm-eval-role` may read `ffm/eval-db` |
+| `s2-12-pepper-tests.png` | §12 ST-29, S2 statement | 10 tests: the hash is HMAC not SHA-256, a different pepper gives a different hash, an old key works once and is rewritten, a missing or short pepper refuses every key (503) |
 | `s2-14-docker.png` | §14 cost | The Floci deployment runs locally in Docker: Floci, Floci Dash and one container per Lambda |
 | `s2-stmt-tests.png` | S2 statement (tests) | Rollouts & Evaluations tests without a database: 5 suites, 98 tests passed |
 

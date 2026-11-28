@@ -1,0 +1,154 @@
+S2 evidence: API keys stored as HMAC-SHA256(API_KEY_PEPPER, key) instead of plain SHA-256
+Captured 28 Nov 2026 after PRs #93-#95 (live build 2f1da8f/488d7f2, Floci API Gateway 4a2f509b5e).
+Nothing here prints a key, a hash or the pepper: key prefixes, true/false and counts only.
+
+===== before.txt =====
+$ node --env-file=.env tests/security/s2-pepper-check.js   # part 1 only (same read-only query), BEFORE: right after the merge, no key used yet
+┌─────────┬───────────┬──────────────────┬──────────────┬─────────┬────────────────────┐
+│ (index) │ env       │ prefix           │ key_hash_alg │ revoked │ last_used_utc      │
+├─────────┼───────────┼──────────────────┼──────────────┼─────────┼────────────────────┤
+│ 0       │ 'dev'     │ 'ffm_dev_5LiV68' │ 'sha256'     │ false   │ null               │
+│ 1       │ 'dev'     │ 'ffm_dev_mr1can' │ 'sha256'     │ false   │ null               │
+│ 2       │ 'dev'     │ 'ffm_dev_oWZON1' │ 'sha256'     │ false   │ '2026-11-28 16:27' │
+│ 3       │ 'prod'    │ 'ffm_prd_comWLI' │ 'sha256'     │ false   │ '2026-11-28 16:27' │
+│ 4       │ 'prod'    │ 'ffm_prd_t6fzAG' │ 'sha256'     │ false   │ null               │
+│ 5       │ 'staging' │ 'ffm_stg_07Ccap' │ 'sha256'     │ false   │ null               │
+│ 6       │ 'staging' │ 'ffm_stg_0gGuS5' │ 'sha256'     │ false   │ null               │
+│ 7       │ 'staging' │ 'ffm_stg_12MWLZ' │ 'sha256'     │ false   │ null               │
+│ 8       │ 'staging' │ 'ffm_stg_4jMxw4' │ 'sha256'     │ false   │ null               │
+│ 9       │ 'staging' │ 'ffm_stg_Ac4Dy8' │ 'sha256'     │ false   │ '2026-11-20 13:23' │
+│ 10      │ 'staging' │ 'ffm_stg_uvORyK' │ 'sha256'     │ false   │ '2026-11-28 20:02' │
+│ 11      │ 'dev'     │ 'ffm_dev_RP9uPQ' │ 'sha256'     │ true    │ null               │
+│ 12      │ 'dev'     │ 'ffm_dev_kjAEPF' │ 'sha256'     │ true    │ '2026-11-27 22:29' │
+│ 13      │ 'dev'     │ 'ffm_dev_sKdF4U' │ 'sha256'     │ true    │ null               │
+│ 14      │ 'dev'     │ 'ffm_dev_tSRtRp' │ 'sha256'     │ true    │ '2026-11-27 22:30' │
+│ 15      │ 'staging' │ 'ffm_stg_HpozzQ' │ 'sha256'     │ true    │ null               │
+│ 16      │ 'staging' │ 'ffm_stg_b95uTy' │ 'sha256'     │ true    │ null               │
+│ 17      │ 'staging' │ 'ffm_stg_cuEDNN' │ 'sha256'     │ true    │ null               │
+│ 18      │ 'staging' │ 'ffm_stg_soVQiL' │ 'sha256'     │ true    │ null               │
+└─────────┴───────────┴──────────────────┴──────────────┴─────────┴────────────────────┘
+┌─────────┬──────────────┬──────┬────────┐
+│ (index) │ key_hash_alg │ keys │ active │
+├─────────┼──────────────┼──────┼────────┤
+│ 0       │ 'sha256'     │ 19   │ 11     │
+└─────────┴──────────────┴──────┴────────┘
+
+===== live-check-envs.txt =====
+$ npm run check:envs   # live API, first use of the dev, staging and prod keys since the pepper
+Feature Flag Manager: https://feature-flag-manager-cyan.vercel.app
+User: u-981    Time: 2026-11-28T20:29:36.293Z
+Same request three times; only the API key changes.
+Development  key ffm_dev_oWZON1...  -> HTTP 200, API says env = "dev"
+Staging      key ffm_stg_uvORyK...  -> HTTP 200, API says env = "staging"
+Production   key ffm_prd_comWLI...  -> HTTP 200, API says env = "prod"
+Flag                    Development  Staging      Production   
+---------------------------------------------------------------
+promo-banner-winter     ON           ON           ON           
+black-friday-2025       off          off          off          
+dark-mode               ON           ON           off          
+currency-switcher       ON           off          off          
+store-locator           ON           ON           ON           
+search-filters-v2       ON           off          off          
+live-chat               ON           ON           off          
+newsletter-popup        ON           ON           off          
+free-shipping-banner    off          off          off          
+free-shipping-banner-2  off          off          off          
+product-reviews-v2      ON           off          off          
+recommendations-ml      ON           off          off          
+size-guide              ON           ON           ON           
+stock-alerts            ON           off          off          
+wishlist-sharing        ON           off          off          
+gift-wrap               ON           off          ON           
+bundle-discounts        off          off          off          
+new-checkout            ON           off          off          
+guest-checkout          ON           ON           ON           
+address-autocomplete    ON           off          off          
+express-shipping        ON           ON           ON           
+apple-pay               ON           off          off          
+google-pay              ON           off          off          
+paypal-v1               off          off          off          
+loyalty-tiers           ON           off          off          
+one-click-reorder       ON           off          off          
+order-tracking-map      ON           off          off          
+returns-portal          ON           ON           ON           
+cart-reminders          ON           ON           off          
+dark-mode-emails        ON           off          off          
+---------------------------------------------------------------
+Flags ON                25 / 30      10 / 30      7 / 30       
+
+===== after-check.txt =====
+$ node --env-file=.env --env-file=.env.envcheck tests/security/s2-pepper-check.js http://4a2f509b5e.execute-api.localhost.floci.io:4566
+1. api_keys rows by hash kind
+┌─────────┬───────────┬──────────────────┬───────────────┬─────────┬────────────────────┐
+│ (index) │ env       │ prefix           │ key_hash_alg  │ revoked │ last_used_utc      │
+├─────────┼───────────┼──────────────────┼───────────────┼─────────┼────────────────────┤
+│ 0       │ 'dev'     │ 'ffm_dev_5LiV68' │ 'sha256'      │ false   │ null               │
+│ 1       │ 'dev'     │ 'ffm_dev_mr1can' │ 'sha256'      │ false   │ null               │
+│ 2       │ 'dev'     │ 'ffm_dev_oWZON1' │ 'hmac-sha256' │ false   │ '2026-11-28 20:38' │
+│ 3       │ 'prod'    │ 'ffm_prd_comWLI' │ 'hmac-sha256' │ false   │ '2026-11-28 20:38' │
+│ 4       │ 'prod'    │ 'ffm_prd_t6fzAG' │ 'sha256'      │ false   │ null               │
+│ 5       │ 'staging' │ 'ffm_stg_07Ccap' │ 'sha256'      │ false   │ null               │
+│ 6       │ 'staging' │ 'ffm_stg_0gGuS5' │ 'sha256'      │ false   │ null               │
+│ 7       │ 'staging' │ 'ffm_stg_12MWLZ' │ 'sha256'      │ false   │ null               │
+│ 8       │ 'staging' │ 'ffm_stg_4jMxw4' │ 'sha256'      │ false   │ null               │
+│ 9       │ 'staging' │ 'ffm_stg_Ac4Dy8' │ 'sha256'      │ false   │ '2026-11-20 13:23' │
+│ 10      │ 'staging' │ 'ffm_stg_uvORyK' │ 'hmac-sha256' │ false   │ '2026-11-28 20:38' │
+│ 11      │ 'dev'     │ 'ffm_dev_RP9uPQ' │ 'sha256'      │ true    │ null               │
+│ 12      │ 'dev'     │ 'ffm_dev_kjAEPF' │ 'sha256'      │ true    │ '2026-11-27 22:29' │
+│ 13      │ 'dev'     │ 'ffm_dev_sKdF4U' │ 'sha256'      │ true    │ null               │
+│ 14      │ 'dev'     │ 'ffm_dev_tSRtRp' │ 'sha256'      │ true    │ '2026-11-27 22:30' │
+│ 15      │ 'staging' │ 'ffm_stg_HpozzQ' │ 'sha256'      │ true    │ null               │
+│ 16      │ 'staging' │ 'ffm_stg_b95uTy' │ 'sha256'      │ true    │ null               │
+│ 17      │ 'staging' │ 'ffm_stg_cuEDNN' │ 'sha256'      │ true    │ null               │
+│ 18      │ 'staging' │ 'ffm_stg_soVQiL' │ 'sha256'      │ true    │ null               │
+└─────────┴───────────┴──────────────────┴───────────────┴─────────┴────────────────────┘
+┌─────────┬───────────────┬──────┬────────┐
+│ (index) │ key_hash_alg  │ keys │ active │
+├─────────┼───────────────┼──────┼────────┤
+│ 0       │ 'hmac-sha256' │ 3    │ 3      │
+│ 1       │ 'sha256'      │ 16   │ 8      │
+└─────────┴───────────────┴──────┴────────┘
+2. Stored value vs HMAC-SHA256(pepper from .env, key)
+dev      ffm_dev_oWZON1  alg=hmac-sha256  stored == HMAC(.env pepper): true  stored == plain SHA-256: false
+staging  ffm_stg_uvORyK  alg=hmac-sha256  stored == HMAC(.env pepper): true  stored == plain SHA-256: false
+prod     ffm_prd_comWLI  alg=hmac-sha256  stored == HMAC(.env pepper): true  stored == plain SHA-256: false
+
+3. Same keys through Floci (http://4a2f509b5e.execute-api.localhost.floci.io:4566) -> POST /api/v1/evaluations gift-wrap for u-981
+dev      ffm_dev_oWZON1…  200  served by: eval  env=dev enabled=true
+staging  ffm_stg_uvORyK…  200  served by: eval  env=staging enabled=false
+prod     ffm_prd_comWLI…  200  served by: eval  env=prod enabled=true
+made-up  ffm_stg_E7PpA9…  401  served by: eval  UNAUTHENTICATED
+
+===== floci-secrets.txt =====
+$ for s in ffm/flags-db ffm/eval-db ffm/audit-db; do aws secretsmanager get-secret-value --secret-id $s | <print field NAMES only>; done
+ffm/flags-db   DATABASE_URL, SESSION_SECRET, API_KEY_PEPPER   API_KEY_PEPPER: yes (43 chars)
+ffm/eval-db    DATABASE_URL, SESSION_SECRET, API_KEY_PEPPER   API_KEY_PEPPER: yes (43 chars)
+ffm/audit-db   DATABASE_URL, SESSION_SECRET                   API_KEY_PEPPER: no
+
+$ aws secretsmanager get-resource-policy --secret-id ffm/eval-db   # who may read it
+Allow {"AWS":"arn:aws:iam::000000000000:role/ffm-eval-role"} secretsmanager:GetSecretValue
+
+===== jest.txt =====
+$ npx jest backend/shared/__tests__/api-keys-pepper.test.js backend/services/keys-evaluation/__tests__/routes.test.js -t "pepper|SHA-256|HMAC" --verbose
+PASS backend/shared/__tests__/api-keys-pepper.test.js
+  √ the stored hash is HMAC-SHA256 with the pepper, not plain SHA-256 (2 ms)
+  √ someone without the pepper cannot reproduce the hash (a different pepper gives a different hash) (1 ms)
+  √ the same key and pepper always give the same hash (so the lookup works)
+  √ newKey() stores the peppered hash
+  √ legacyHashKey() is the old plain SHA-256, kept only to find keys made before the pepper (1 ms)
+  √ outside tests, a missing pepper is refused: no hash at all (fail closed) (3 ms)
+  √ outside tests, a too short pepper is refused: no hash at all (fail closed) (1 ms)
+  √ development is not exempt either: only Jest has a built-in test pepper
+
+PASS backend/services/keys-evaluation/__tests__/routes.test.js
+  PUT /rollouts/:flagId/:env
+  POST /evaluations
+    √ a key stored with the old plain SHA-256 still works, and its row is rewritten with the pepper (41 ms)
+    √ 503 and no key accepted when API_KEY_PEPPER is missing or too short (fail closed) (3 ms)
+  POST /evaluations/batch
+
+Test Suites: 2 passed, 2 total
+Tests:       48 skipped, 10 passed, 58 total
+Snapshots:   0 total
+Time:        1.008 s, estimated 2 s
+Ran all test suites matching backend/shared/__tests__/api-keys-pepper.test.js|backend/services/keys-evaluation/__tests__/routes.test.js with tests matching "pepper|SHA-256|HMAC".
