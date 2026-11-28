@@ -1,0 +1,16 @@
+Feature Flag Manager: https://feature-flag-manager-cyan.vercel.app
+Time: 2026-11-28T16:28:00.170Z    flag: gift-wrap    user: u-981
+
+1) Same flag, same user, one key per environment (POST /evaluations)
+   dev key                                   key ffm_dev_oWZON1...  -> 200 env="dev" enabled=true
+   staging key                               key ffm_stg_uvORyK...  -> 200 env="staging" enabled=false
+   prod key                                  key ffm_prd_comWLI...  -> 200 env="prod" enabled=true
+
+2) A key cannot choose another environment (body field "env" is rejected)
+   staging key asks for env "prod"           key ffm_stg_uvORyK...  -> 400 VALIDATION_ERROR
+   dev key asks for env "prod"               key ffm_dev_oWZON1...  -> 400 VALIDATION_ERROR
+   prod key asks for env "dev"               key ffm_prd_comWLI...  -> 400 VALIDATION_ERROR
+
+3) No key / wrong key
+   no Authorization header                   key (none)             -> 401 UNAUTHENTICATED
+   made-up prod-looking key                  key ffm_prd_notARe...  -> 401 UNAUTHENTICATED
