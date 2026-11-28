@@ -9,8 +9,9 @@
 
 All roles are created by scripts, never by hand:
 `infra/floci/services/s2-lambdas.sh` (the three Lambda roles), `infra/floci/services/s3-audit.sh`
-(the alert worker's role, and the `ffm-alerts-send` policy on the three Lambda roles) and
-`infra/floci/lab8/02-iam.sh` (Lab 8).
+(the alert worker's role, and the `ffm-alerts-send` policy on the three Lambda roles),
+`infra/floci/services/s1-flags.sh` (the `ffm-s1-cloud` and `ffm-s1-ses` policies on
+`ffm-flags-role`) and `infra/floci/lab8/02-iam.sh` (Lab 8).
 Account `000000000000` and region `us-east-1` are Floci's defaults.
 
 ## All roles
@@ -26,6 +27,11 @@ Account `000000000000` and region `us-east-1` are Floci's defaults.
 | `ffm-flags-role`, `ffm-eval-role`, `ffm-audit-role` (policy `ffm-alerts-send`, from `s3-audit.sh`) | the three Lambdas, after COMMIT | `sqs:SendMessage` | `arn:aws:sqs:us-east-1:000000000000:ffm-alerts-queue` | Any of them can raise an alert (a prod toggle is in `ffm-flags-fn`), so each may put `{ alertId }` on the outbox. They cannot read, delete or purge messages, or reach any other queue. |
 | `ffm-flags-role`, `ffm-eval-role`, `ffm-audit-role` (policy `ffm-metrics-put`, from `s3-audit.sh`) | the three Lambdas, on a security event | `cloudwatch:PutMetricData` | `*` **with the condition** `cloudwatch:namespace = FFM` | Counts failed logins, 403s, failed bot checks and server errors for the alarm. AWS gives `PutMetricData` no resource ARN, so the namespace condition is the limit: no other namespace, and no reading, deleting or changing alarms. |
 | `ffm-audit-role` (policy `ffm-dlq-replay`, from `s3-audit.sh`) | Lambda `ffm-audit-fn` (the monitoring page's dead-letter card) | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:ChangeMessageVisibility`, `sqs:GetQueueAttributes` | `arn:aws:sqs:us-east-1:000000000000:ffm-alerts-dlq` | Counts the team's dead letters and moves them back to the main queue (Replay). Only this function can: flags and eval have no DLQ rights, and the worker cannot touch the DLQ. |
+| `ffm-flags-role` (policy `ffm-s1-cloud`, from `s1-flags.sh`) | Lambda `ffm-flags-fn` (S1: flag history and restore) | `s3:ListBucket`, `s3:ListBucketVersions` | `arn:aws:s3:::ffm-flag-snapshots` **with the condition** `s3:prefix` like `teams/*/flags/*` | Lists a flag's saved versions for the history page. It can list only the snapshot folders, not the whole bucket. |
+| | | `s3:GetObject`, `s3:GetObjectVersion`, `s3:PutObject` | `arn:aws:s3:::ffm-flag-snapshots/teams/*/flags/*.json` | Saves a snapshot after each change and reads an old version to restore it. No `DeleteObject`, so history cannot be erased, and no other bucket. |
+| | | `kms:GenerateDataKey`, `kms:Decrypt` | `arn:aws:kms:us-east-1:000000000000:key/<id of alias/ffm-flags>` | Encrypts each snapshot with a fresh data key and decrypts it on restore. Only this one key; it cannot create, disable or delete keys. |
+| | | `events:PutEvents` | `arn:aws:events:us-east-1:000000000000:event-bus/ffm-events` | Sends a `prod` flag change as an event; the rule `prod-flag-change` forwards it to SNS `ffm-ops-alerts`. Only this bus. |
+| `ffm-flags-role` (policy `ffm-s1-ses`, from `s1-flags.sh`) | Lambda `ffm-flags-fn` (S1: API key notices) | `ses:SendEmail` | `arn:aws:ses:us-east-1:000000000000:identity/security@ffm.local` (or `SES_FROM_ADDRESS`) | E-mails the team's Admins when a `prod` API key is created or revoked. It can send only from this one sender. |
 | `ffm-alert-worker-role` | Lambda `ffm-alert-worker` (S3: the outbox processor, triggered by SQS) | `secretsmanager:GetSecretValue` | `arn:aws:secretsmanager:us-east-1:000000000000:secret:ffm/worker-db-*` and `…:secret:ffm/github-token-*` | Its database login and the GitHub token. It is the **only** role that can read the token. |
 | | | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:ChangeMessageVisibility`, `sqs:GetQueueAttributes` | `arn:aws:sqs:us-east-1:000000000000:ffm-alerts-queue` | What the SQS trigger needs to hand it messages and remove the ones it finished. No `SendMessage`, and no access to the DLQ. |
 | | | `sqs:SendMessage` | `arn:aws:sqs:us-east-1:000000000000:ffm-alerts-queue` | The sweeper (scheduled) puts stuck alerts back on the queue. |
@@ -37,7 +43,14 @@ Account `000000000000` and region `us-east-1` are Floci's defaults.
 | `ffm-ecs-task-role` | Our code while it runs in a Lab 8 task | **none** | — | The API only talks to Postgres, so it needs no AWS rights. If the code were taken over, it could not read secrets or touch any AWS service. |
 
 Policy names: `ffm-flags-fn-access`, `ffm-eval-fn-access`, `ffm-audit-fn-access`, `ffm-alerts-send`,
-`ffm-metrics-put`, `ffm-dlq-replay`, `ffm-alert-worker-access`, `ffm-scheduler-invoke` and `ffm-ecs-execution-policy`.
+`ffm-metrics-put`, `ffm-dlq-replay`, `ffm-s1-cloud`, `ffm-s1-ses`, `ffm-alert-worker-access`,
+`ffm-scheduler-invoke` and `ffm-ecs-execution-policy`.
+
+Resource policies (the second lock, on the resource itself): one per secret, naming only its own
+role (`s2-lambdas.sh`, `s3-audit.sh`); the alert queue and DLQ (`s3-audit.sh`); and on SNS
+`ffm-ops-alerts` the statement `FfmS1EventBridge`, which lets only `events.amazonaws.com` publish
+(`s1-flags.sh` adds it and keeps the topic's other statements). The snapshot bucket blocks all
+public access and has versioning on.
 
 The `-*` at the end of a secret ARN is needed because AWS adds 6 random characters to every
 secret's ARN. It matches only that one secret's name, not any other secret.
@@ -115,6 +128,6 @@ is why the database denials are shown live.
 
 ## Teammates: adding permissions
 
-When S1 (S3 snapshots, KMS, EventBridge) or S3 gives a function a new AWS right, add it to that
-role's policy in the script **and** add a row to the table above with the exact ARN, as
-`s3-audit.sh` did for SQS, CloudWatch and the DLQ. Never use `"Resource": "*"` without a condition.
+When anyone gives a function a new AWS right, add it to that role's policy in the script **and**
+add a row to the table above with the exact ARN, as `s3-audit.sh` did for SQS, CloudWatch and the
+DLQ and `s1-flags.sh` did for S3 snapshots, KMS, EventBridge and SES. Never use `"Resource": "*"` without a condition.
