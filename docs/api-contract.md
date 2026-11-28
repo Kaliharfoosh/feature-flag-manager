@@ -388,14 +388,14 @@ An audit event as returned by the API:
 
 ### GET /audit — filter and page through events
 
-- Who: Admin, Developer
+- Who: Admin (every event), Developer (change events only)
 - Query: `actor` (email or `api-key:<prefix>`), `action`, `category`, `from`, `to` (ISO dates), `limit`, `cursor`
-- `200 OK`: `{ "items": [ <event>, … ], "nextCursor": … }`, newest first.
-- Errors: `400` (bad date or cursor), `401`.
+- `200 OK`: `{ "items": [ <event>, … ], "nextCursor": … }`, newest first. For a Developer the list is limited to `category=change`.
+- Errors: `400` (bad date or cursor), `401`, `403 FORBIDDEN` (a Developer asking for `category=security`, recorded as `access.denied`, ST-27).
 
 ### GET /audit/summary?days=7 — numbers for the summary card
 
-- Who: Admin, Developer
+- Who: Admin, Developer. A Developer's answer has no `securityEvents` or `failedLogins` (ST-27).
 - `200 OK`:
 
 ```json
@@ -409,7 +409,8 @@ An audit event as returned by the API:
 - Who: Admin
 - Same filters as `GET /audit`, no paging.
 - `200 OK`, `Content-Type: text/csv`, `Content-Disposition: attachment; filename="audit-<from>-<to>.csv"`. Columns: `at, actor, category, action, targetType, targetId, requestId, details`. Values starting with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets do not run them as formulas.
-- Errors: `400`, `401`, `403 FORBIDDEN` (Developer), `500` if the export could not be audited (no file is sent).
+- Limit: 5 exports per Admin per minute. The 6th is `429 RATE_LIMITED` with `Retry-After` (seconds); the first refusal in a minute is recorded as `rate_limit.hit` with `reason: "audit_export"` (ST-28).
+- Errors: `400`, `401`, `403 FORBIDDEN` (Developer), `429 RATE_LIMITED`, `500` if the export could not be audited (no file is sent).
 - Audit: `audit.exported` (security event) with `count`, and `from`, `to`, `category` when given. It is written before the file is sent (ST-23).
 
 ### GET /monitoring — security dashboard numbers
@@ -427,7 +428,7 @@ An audit event as returned by the API:
   "series": [ { "hour": "2026-11-13T13:00:00.000Z", "failedLogins": 11, "forbidden": 1, "serverErrors": 0, "botCheckFailures": 0, "rateLimited": 0 } ] }
 ```
 
-- `series` has one point per bucket, empty ones included: 5-minute buckets for `hours=1` (`bucketMinutes: 5`, 12 points), hourly up to 24 hours (`bucketMinutes: 60`), 6-hourly above that (`bucketMinutes: 360`, 28 points for 7 days). `hour` is the bucket's start. In the series a login refused by the lockout counts only as `failedLogins`, and `rateLimited` is the API-key limit (`rate_limit.hit`), so a stacked column never counts one request twice; the `rateLimited` total includes both.
+- `series` has one point per bucket, empty ones included: 5-minute buckets for `hours=1` (`bucketMinutes: 5`, 12 points), hourly up to 24 hours (`bucketMinutes: 60`), 6-hourly above that (`bucketMinutes: 360`, 28 points for 7 days). `hour` is the bucket's start. In the series a login refused by the lockout counts only as `failedLogins`, and `rateLimited` is `rate_limit.hit` (the API-key limit and the audit export limit), so a stacked column never counts one request twice; the `rateLimited` total includes both.
 - `unattributed`: security events that belong to no team (a failed login with an email that does not exist, a failed bot check or a server error from someone not signed in). Counts only, no IPs: these requests could come from anyone.
 - `topRefusedEndpoints`: the six method + path pairs most often refused with 403 (`access.denied`), this team only.
 - Errors: `400`, `401`, `403`.

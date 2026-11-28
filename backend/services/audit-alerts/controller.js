@@ -9,20 +9,59 @@ const github = require('./github');
 const queue = require('./queue');
 const audit = require('../../shared/audit');
 
+// Security events (failed logins, refused requests, exports, IPs of attackers' targets) are for
+// Admins. A Developer reads the change history only: asking for category=security is a 403,
+// recorded like any other refusal, and with no category the list is limited to changes (ST-27).
+async function scopeToRole(req, filters) {
+  if (req.user.role === 'admin') return filters;
+  if (filters.category === 'security') {
+    await audit.recordSecurity(req, 'access.denied', {
+      method: req.method, path: req.originalUrl.split('?')[0], requiredRole: 'admin',
+    });
+    throw Object.assign(new Error('Only Admins can read security events.'), { status: 403, code: 'FORBIDDEN' });
+  }
+  return { ...filters, category: 'change' };
+}
+
 async function listAudit(req, res) {
-  const filters = schema.parseAuditList(req.query);
+  const filters = await scopeToRole(req, schema.parseAuditList(req.query));
   res.json(await query.listEvents(req.user.teamId, filters));
 }
 
+const SECURITY_COUNTS = ['securityEvents', 'failedLogins'];
+
 async function auditSummary(req, res) {
   const { days } = schema.parseSummary(req.query);
-  res.json(await query.summary(req.user.teamId, days));
+  const counts = await query.summary(req.user.teamId, days);
+  if (req.user.role !== 'admin') for (const key of SECURITY_COUNTS) delete counts[key];
+  res.json(counts);
 }
+
+// At most EXPORT_LIMIT exports per Admin per minute, counted from the audit.exported rows below, so
+// the limit holds across every Vercel instance and Lambda without a table of its own. A stolen
+// session can still export, but not scrape the log over and over. The first refusal in a minute
+// is recorded as rate_limit.hit (counted on the Monitoring page); the rest are not, so a script
+// hammering the endpoint cannot flood the log (ST-28).
+async function refuseIfExportingTooOften(req, res) {
+  const recent = await query.recentExports(req.user.teamId, req.user.id, EXPORT_WINDOW_SECONDS);
+  if (recent.exports < EXPORT_LIMIT) return;
+  if (!recent.refusedAlready) {
+    await audit.recordSecurity(req, 'rate_limit.hit', { reason: 'audit_export', count: EXPORT_LIMIT });
+  }
+  res.set('Retry-After', String(Math.max(1, recent.retryAfterSeconds)));
+  throw Object.assign(new Error(`Too many exports (limit ${EXPORT_LIMIT} per minute). Try again shortly.`), {
+    status: 429, code: 'RATE_LIMITED',
+  });
+}
+
+const EXPORT_LIMIT = 5;
+const EXPORT_WINDOW_SECONDS = 60;
 
 // A bulk read of the log is itself recorded (audit.exported, a security event), and before the file
 // is sent: if that row cannot be written the export fails with 500, so no export goes untraced.
 async function exportAudit(req, res) {
   const filters = schema.parseAuditExport(req.query);
+  await refuseIfExportingTooOften(req, res);
   const events = await query.exportEvents(req.user.teamId, filters);
   const details = { count: events.length };
   if (filters.from) details.from = filters.from.toISOString();
@@ -133,5 +172,5 @@ async function replayDeadLetters(req, res) {
 
 module.exports = {
   listAudit, auditSummary, exportAudit, monitoring, getAlertRules, putAlertRules,
-  listAlerts, createGithubIssue, deadLetters, replayDeadLetters,
+  listAlerts, createGithubIssue, deadLetters, replayDeadLetters, EXPORT_LIMIT,
 };

@@ -38,7 +38,7 @@ const SERIES = [
   ['forbidden', 'Refused (403)'],
   ['serverErrors', 'Server errors'],
   ['botCheckFailures', 'Bot checks failed'],
-  ['rateLimited', 'API key rate limited'],
+  ['rateLimited', 'Rate limited (API key or export)'],
 ]
 
 const RULES = {

@@ -66,6 +66,7 @@ beforeEach(() => {
   query.summary.mockResolvedValue({ days: 7, changes: 0, securityEvents: 0, failedLogins: 0, prodChanges: 0, alertsOpen: 0 });
   query.monitoring.mockResolvedValue({ hours: 24, failedLogins: 0 });
   query.exportEvents.mockResolvedValue([]);
+  query.recentExports.mockResolvedValue({ exports: 0, refusedAlready: false, retryAfterSeconds: 60 });
 });
 
 describe('GET /audit', () => {
@@ -79,8 +80,28 @@ describe('GET /audit', () => {
     const res = await agent.get(`${api}/audit?action=flag.toggled&limit=10`)
       .expect(200, { items: [], nextCursor: null })
       .expect('Cache-Control', 'no-store');
-    expect(query.listEvents).toHaveBeenCalledWith(teamId, { action: 'flag.toggled', limit: 10 });
+    // A Developer's list is limited to changes (ST-27).
+    expect(query.listEvents).toHaveBeenCalledWith(teamId, { action: 'flag.toggled', limit: 10, category: 'change' });
     expect(res.headers['x-request-id']).toBeDefined();
+  });
+
+  test('a Developer asking for security events gets 403, and the refusal is recorded (ST-27)', async () => {
+    const { agent } = await signIn('developer');
+    pool.query.mockClear();
+    const res = await agent.get(`${api}/audit?category=security&action=access.denied`).expect(403);
+    expect(res.body.error).toMatchObject({ code: 'FORBIDDEN', message: 'Only Admins can read security events.' });
+    expect(res.body).not.toHaveProperty('items');
+    expect(query.listEvents).not.toHaveBeenCalled();
+    expect(insertedActions(pool.query)).toEqual(['access.denied']);
+    const [, params] = pool.query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO audit_events'));
+    expect(JSON.parse(params[7])).toEqual({ method: 'GET', path: '/api/v1/audit', requiredRole: 'admin' });
+  });
+
+  test('an Admin still reads security events and the whole log (ST-27)', async () => {
+    const { agent } = await signIn('admin');
+    await agent.get(`${api}/audit?category=security`).expect(200);
+    await agent.get(`${api}/audit`).expect(200);
+    expect(query.listEvents.mock.calls.map(([, f]) => f.category)).toEqual(['security', undefined]);
   });
 
   test('400 for a bad date (AUD-05)', async () => {
@@ -101,6 +122,15 @@ describe('GET /audit/summary', () => {
     const { agent } = await signIn('developer');
     await agent.get(`${api}/audit/summary?days=30`).expect(200);
     expect(query.summary).toHaveBeenCalledWith(teamId, 30);
+  });
+
+  test('a Developer gets the change counts only; an Admin gets the security counts too (ST-27)', async () => {
+    const counts = { days: 7, changes: 5, securityEvents: 9, failedLogins: 4, prodChanges: 1, alertsOpen: 0 };
+    query.summary.mockImplementation(async () => ({ ...counts }));
+    const dev = await signIn('developer');
+    await dev.agent.get(`${api}/audit/summary`).expect(200, { days: 7, changes: 5, prodChanges: 1, alertsOpen: 0 });
+    const admin = await signIn('admin');
+    await admin.agent.get(`${api}/audit/summary`).expect(200, counts);
   });
 
   test('400 for days=0 (AUD-10)', async () => {
@@ -128,6 +158,32 @@ describe('GET /audit/export.csv', () => {
     const [, params] = pool.query.mock.calls.find(([sql, p]) => sql.startsWith('INSERT INTO audit_events') && p[4] === 'audit.exported');
     expect(params.slice(0, 4)).toEqual([teamId, users.admin.id, 'admin@acme.test', 'security']);
     expect(JSON.parse(params[7])).toEqual({ count: 1, from: '2026-11-01T00:00:00.000Z', to: '2026-11-14T00:00:00.000Z' });
+  });
+
+  test('the 6th export in a minute is 429 with Retry-After, recorded once as rate_limit.hit (ST-28)', async () => {
+    const { agent } = await signIn('admin');
+    pool.query.mockClear();
+    query.recentExports.mockResolvedValue({ exports: 5, refusedAlready: false, retryAfterSeconds: 42 });
+    const res = await agent.get(`${api}/audit/export.csv`).expect(429).expect('Retry-After', '42');
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+    expect(query.exportEvents).not.toHaveBeenCalled();
+    expect(query.recentExports).toHaveBeenCalledWith(teamId, users.admin.id, 60);
+    expect(insertedActions(pool.query)).toEqual(['rate_limit.hit']);
+    const [, params] = pool.query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO audit_events'));
+    expect(JSON.parse(params[7])).toEqual({ reason: 'audit_export', count: 5 });
+
+    // Later refusals in the same minute are not recorded again.
+    pool.query.mockClear();
+    query.recentExports.mockResolvedValue({ exports: 5, refusedAlready: true, retryAfterSeconds: 30 });
+    await agent.get(`${api}/audit/export.csv`).expect(429).expect('Retry-After', '30');
+    expect(insertedActions(pool.query)).toEqual([]);
+  });
+
+  test('under the limit the export goes ahead', async () => {
+    const { agent } = await signIn('admin');
+    query.recentExports.mockResolvedValue({ exports: 4, refusedAlready: false, retryAfterSeconds: 10 });
+    await agent.get(`${api}/audit/export.csv`).expect(200);
+    expect(query.exportEvents).toHaveBeenCalledTimes(1);
   });
 
   test('no audit row, no file: if audit.exported cannot be written the export is a 500 (ST-23)', async () => {

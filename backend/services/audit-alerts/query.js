@@ -61,6 +61,24 @@ async function exportEvents(teamId, filters, db = pool) {
   return rows.map(toApi);
 }
 
+// For the export limit (controller.js): this user's exports in the last `seconds`, whether one
+// was already refused in that time, and how long until the oldest of them leaves the window.
+// Uses audit_team_action_idx (team_id, action, at).
+async function recentExports(teamId, userId, seconds, db = pool) {
+  const { rows: [r] } = await db.query(
+    `SELECT
+       count(*) FILTER (WHERE action = 'audit.exported')::int AS exports,
+       bool_or(action = 'rate_limit.hit') AS refused_already,
+       ceil(extract(epoch FROM min(at) FILTER (WHERE action = 'audit.exported')
+                                 + make_interval(secs => $3) - now()))::int AS retry_after
+     FROM audit_events
+     WHERE team_id = $1 AND actor_id = $2 AND at > now() - make_interval(secs => $3)
+       AND (action = 'audit.exported' OR (action = 'rate_limit.hit' AND details->>'reason' = 'audit_export'))`,
+    [teamId, userId, seconds],
+  );
+  return { exports: r.exports, refusedAlready: Boolean(r.refused_already), retryAfterSeconds: r.retry_after ?? seconds };
+}
+
 async function summary(teamId, days, db = pool) {
   const { rows } = await db.query(
     `SELECT
@@ -227,4 +245,4 @@ async function platformSummary(hours = 24, db = pool) {
   };
 }
 
-module.exports = { listEvents, exportEvents, summary, monitoring, platformSummary, toApi, EXPORT_LIMIT };
+module.exports = { listEvents, exportEvents, recentExports, summary, monitoring, platformSummary, toApi, EXPORT_LIMIT };

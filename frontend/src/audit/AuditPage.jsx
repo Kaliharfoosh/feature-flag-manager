@@ -1,6 +1,6 @@
 // Audit log page (S3): the summary card, filters, the newest-first event table with "Load more",
-// and the CSV export for Admins. Developers see the log too; only the export is Admin-only
-// (hidden here AND refused by the API with 403, which is what actually enforces it).
+// and the CSV export for Admins. Developers see the change history only: security events, their
+// counts and the export are Admin-only (hidden here AND refused by the API, which enforces it).
 import { useEffect, useState } from 'react'
 import '../flags/FlagsPage.css'
 import './AuditPages.css'
@@ -62,7 +62,7 @@ function SummaryCard() {
       {current?.error && <p className="flags-message" role="alert">{current.error}</p>}
       {current?.data && (
         <dl className="stat-tiles">
-          {SUMMARY_TILES.map(([key, label]) => (
+          {SUMMARY_TILES.filter(([key]) => key in current.data).map(([key, label]) => (
             <div key={key} className="stat-tile">
               <dt>{label}</dt>
               <dd>{current.data[key].toLocaleString('en')}</dd>
@@ -74,7 +74,7 @@ function SummaryCard() {
   )
 }
 
-function FilterForm({ applied, onApply }) {
+function FilterForm({ applied, onApply, isAdmin }) {
   const [draft, setDraft] = useState(applied)
   const set = (field) => (event) => setDraft({ ...draft, [field]: event.target.value })
   const changed = JSON.stringify(draft) !== JSON.stringify(applied)
@@ -100,14 +100,16 @@ function FilterForm({ applied, onApply }) {
         Action
         <input type="text" value={draft.action} onChange={set('action')} placeholder="flag.toggled" maxLength={60} />
       </label>
-      <label>
-        Category
-        <select value={draft.category} onChange={set('category')}>
-          <option value="">All</option>
-          <option value="change">Changes</option>
-          <option value="security">Security</option>
-        </select>
-      </label>
+      {isAdmin && (
+        <label>
+          Category
+          <select value={draft.category} onChange={set('category')}>
+            <option value="">All</option>
+            <option value="change">Changes</option>
+            <option value="security">Security</option>
+          </select>
+        </label>
+      )}
       <label>
         From
         <input type="date" value={draft.from} onChange={set('from')} max={draft.to || undefined} />
@@ -197,7 +199,9 @@ export default function AuditPage({ session }) {
     <section className="flags-view audit-view" aria-labelledby="audit-title">
       <div className="flags-intro">
         <h1 id="audit-title">Audit log</h1>
-        <p>Every change to flags, rollouts, rules, keys and alert rules, and every refused request. The log can only be added to.</p>
+        <p>
+          Every change to flags, rollouts, rules, keys and alert rules{isAdmin ? ', and every refused request' : ''}. The log can only be added to.
+        </p>
       </div>
 
       <SummaryCard />
@@ -212,7 +216,7 @@ export default function AuditPage({ session }) {
           )}
         </div>
         {exporting.error && <p className="flags-message" role="alert">{exporting.error}</p>}
-        <FilterForm key={filterKey} applied={filters} onApply={setFilters} />
+        <FilterForm key={filterKey} applied={filters} onApply={setFilters} isAdmin={isAdmin} />
 
         <div aria-busy={!current}>
           {!current && <p className="flags-message" role="status">Loading events…</p>}
