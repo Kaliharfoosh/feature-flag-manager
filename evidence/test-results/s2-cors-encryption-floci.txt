@@ -1,0 +1,116 @@
+S2 evidence: ST-21 CORS and encryption at rest on the ffm-web bucket
+Captured on Floci, 28 Nov 2026 (API Gateway 4a2f509b5e), main fd95cc3 (PR #88). No secret is printed by these commands.
+
+===== s2-website.sh =====
+$ bash infra/floci/services/s2-website.sh
+=== [0/4] Checks ===
+  API         http://4a2f509b5e.execute-api.localhost.floci.io:4566
+[0/4] done
+=== [1/4] Build the frontend with VITE_API_BASE=http://4a2f509b5e.execute-api.localhost.floci.io:4566 ===
+  built       build/web-floci (5 files)
+[1/4] done
+=== [2/4] S3 bucket ffm-web: website hosting + read-only public policy ===
+  bucket      ffm-web (website on, GetObject only, encrypted AES256)
+[2/4] done
+=== [3/4] Upload (old files removed) ===
+  uploaded    5 files
+[3/4] done
+=== [4/4] Self-test ===
+  site /                          200  ok
+  deep link /flags/…/rollout      app  ok
+  bundle calls 4a2f509b5e                 ok
+  bundle sends the login bot check   ok
+  bucket encryption default        AES256  ok
+  all 5 files stored encrypted  AES256  ok
+  API allows this site (CORS)        ok
+  API refuses other sites (CORS)     ok
+  login config /auth/config        200  ok
+
+Website deployed: http://ffm-web.s3-website.localhost.floci.io:4566
+
+===== Bucket encryption =====
+$ aws --endpoint-url http://localhost:4566 s3api get-bucket-encryption --bucket ffm-web
+{
+    "ServerSideEncryptionConfiguration": {
+        "Rules": [
+            {
+                "ApplyServerSideEncryptionByDefault": {
+                    "SSEAlgorithm": "AES256"
+                },
+                "BucketKeyEnabled": true
+            }
+        ]
+    }
+}
+
+$ for key in $(aws --endpoint-url http://localhost:4566 s3api list-objects-v2 --bucket ffm-web ...); do head-object ... ServerSideEncryption; done
+assets/index-9Hm1QwrF.js     AES256
+assets/index-XUfuL2Um.css    AES256
+favicon.svg                  AES256
+icons.svg                    AES256
+index.html                   AES256
+
+===== CORS preflights =====
+$ API=http://4a2f509b5e.execute-api.localhost.floci.io:4566
+
+$ curl -si -X OPTIONS "$API/api/v1/auth/login" -H 'Origin: http://ffm-web.s3-website.localhost.floci.io:4566' -H 'Access-Control-Request-Method: POST' | grep -i 'HTTP/\|allow-origin'
+HTTP/1.1 204 No Content
+access-control-allow-origin: http://ffm-web.s3-website.localhost.floci.io:4566
+
+$ curl -si -X OPTIONS "$API/api/v1/auth/login" -H 'Origin: https://evil.example' -H 'Access-Control-Request-Method: POST' | grep -i 'HTTP/\|allow-origin'
+HTTP/1.1 204 No Content
+
+$ curl -si "$API/api/v1/health" -H 'Origin: https://evil.example' | grep -i 'HTTP/\|allow-origin'
+HTTP/1.1 200 OK
+
+===== s2-live-check.js on Floci =====
+$ node --env-file=.env tests/security/s2-live-check.js http://4a2f509b5e.execute-api.localhost.floci.io:4566
+
+S2 live security check against http://4a2f509b5e.execute-api.localhost.floci.io:4566  (2026-11-28T19:36:41.375Z)
+
+┌─────────┬──────────┬──────────────────────────────────────────────────────────────┬──────────────────────────────────┬─────────────────────────────────────────────────────┬────────┐
+│ (index) │ id       │ test                                                         │ expected                         │ actual                                              │ result │
+├─────────┼──────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────┼─────────────────────────────────────────────────────┼────────┤
+│ 0       │ 'ST-04'  │ 'PUT /rollouts without X-CSRF-Token'                         │ '403 CSRF_INVALID'               │ '403 CSRF_INVALID'                                  │ 'PASS' │
+│ 1       │ 'ST-05a' │ 'percentage: 150'                                            │ '400 VALIDATION_ERROR'           │ '400 percentage must be a number between 0 and 100' │ 'PASS' │
+│ 2       │ 'ST-05b' │ 'percentage: "abc"'                                          │ '400 VALIDATION_ERROR'           │ '400 percentage must be a number between 0 and 100' │ 'PASS' │
+│ 3       │ 'ST-05c' │ 'row unchanged after the refused writes'                     │ '25% v5'                         │ '25% v5'                                            │ 'PASS' │
+│ 4       │ 'PROD-1' │ 'Developer: PUT /rollouts/…/prod'                            │ '403 FORBIDDEN'                  │ '403 FORBIDDEN'                                     │ 'PASS' │
+│ 5       │ 'PROD-2' │ 'Developer: add a prod allow rule'                           │ '403 FORBIDDEN'                  │ '403 FORBIDDEN'                                     │ 'PASS' │
+│ 6       │ 'PROD-3' │ 'Developer: preview prod'                                    │ '403 FORBIDDEN'                  │ '403 FORBIDDEN'                                     │ 'PASS' │
+│ 7       │ 'ST-03'  │ 'GET /rollouts for a flag id we do not own'                  │ '404 NOT_FOUND'                  │ '404 NOT_FOUND'                                     │ 'PASS' │
+│ 8       │ 'ST-21a' │ 'Origin https://evil.example: GET /health'                   │ 'no Access-Control-Allow-Origin' │ 'none'                                              │ 'PASS' │
+│ 9       │ 'ST-21b' │ 'Origin https://evil.example: GET /rollouts/:id (signed in)' │ 'no Access-Control-Allow-Origin' │ 'none'                                              │ 'PASS' │
+└─────────┴──────────┴──────────────────────────────────────────────────────────────┴──────────────────────────────────┴─────────────────────────────────────────────────────┴────────┘
+All passed. The three 403s are now on the Audit page as access.denied.
+
+===== CORS unit test =====
+$ npx jest backend/__tests__/cors.test.js --verbose
+PASS backend/__tests__/cors.test.js
+  Floci: CORS_ORIGINS is our S3 website
+    √ our website may read answers, with the login cookie (20 ms)
+    √ our website passes the login preflight (7 ms)
+    √ https://evil.example gets no Access-Control-Allow-Origin (3 ms)
+    √ http://ffm-web.s3-website.localhost.floci.io:4566.evil.example gets no Access-Control-Allow-Origin (2 ms)
+    √ http://evil-ffm-web.s3-website.localhost.floci.io:4566 gets no Access-Control-Allow-Origin (2 ms)
+    √ https://ffm-web.s3-website.localhost.floci.io:4566 gets no Access-Control-Allow-Origin (2 ms)
+    √ null gets no Access-Control-Allow-Origin (2 ms)
+    √ https://evil.example fails the login preflight (no Access-Control-Allow-Origin) (1 ms)
+    √ http://ffm-web.s3-website.localhost.floci.io:4566.evil.example fails the login preflight (no Access-Control-Allow-Origin) (1 ms)
+    √ http://evil-ffm-web.s3-website.localhost.floci.io:4566 fails the login preflight (no Access-Control-Allow-Origin) (2 ms)
+    √ https://ffm-web.s3-website.localhost.floci.io:4566 fails the login preflight (no Access-Control-Allow-Origin) (2 ms)
+    √ null fails the login preflight (no Access-Control-Allow-Origin) (1 ms)
+    √ the header is never a wildcard (2 ms)
+  Vercel: CORS_ORIGINS is not set (site and API share one address)
+    √ http://ffm-web.s3-website.localhost.floci.io:4566 gets no Access-Control-Allow-Origin (2 ms)
+    √ https://evil.example gets no Access-Control-Allow-Origin (2 ms)
+    √ http://ffm-web.s3-website.localhost.floci.io:4566.evil.example gets no Access-Control-Allow-Origin (2 ms)
+    √ http://evil-ffm-web.s3-website.localhost.floci.io:4566 gets no Access-Control-Allow-Origin (1 ms)
+    √ https://ffm-web.s3-website.localhost.floci.io:4566 gets no Access-Control-Allow-Origin (2 ms)
+    √ null gets no Access-Control-Allow-Origin (2 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       19 passed, 19 total
+Snapshots:   0 total
+Time:        0.586 s, estimated 1 s
+Ran all test suites matching backend/__tests__/cors.test.js.
