@@ -51,6 +51,7 @@ describe('processSqsEvent', () => {
 });
 
 describe('scheduled jobs (EventBridge Scheduler)', () => {
+  const head = { seq: 4821, hash: '3f'.repeat(32) };
   const counts = {
     hours: 24, failedLogins: 12, botCheckFailures: 1, forbidden: 3, serverErrors: 0, rateLimited: 2,
     changes: 40, prodChanges: 3, alertsRaised: 4, alertsSent: 3, alertsFailedNow: 1,
@@ -67,7 +68,7 @@ describe('scheduled jobs (EventBridge Scheduler)', () => {
     const publish = jest.fn().mockResolvedValue({ MessageId: 'm1' });
     const env = { OPS_TOPIC_ARN: 'arn:aws:sns:us-east-1:000000000000:ffm-ops-alerts' };
     const now = new Date('2026-11-27T06:00:00Z');
-    await expect(worker.dailySummary({ summary: async () => counts, publish, env, now, log: log() }))
+    await expect(worker.dailySummary({ summary: async () => counts, chainHead: async () => head, publish, env, now, log: log() }))
       .resolves.toMatchObject({ task: 'daily-summary', failedLogins: 12 });
     const [input] = publish.mock.calls[0];
     expect(input.TopicArn).toBe(env.OPS_TOPIC_ARN);
@@ -76,10 +77,21 @@ describe('scheduled jobs (EventBridge Scheduler)', () => {
     expect(input.Message).toMatch(/Failed logins\s+12/);
     expect(input.Message).toMatch(/Production changes\s+3/);
     expect(input.Message).not.toMatch(/@|\d+\.\d+\.\d+\.\d+/); // no emails or IPs
+    // The audit chain head, in the format npm run audit:verify takes (ST-25).
+    expect(input.Message).toContain(`Audit chain head: 4821:${head.hash}`);
+  });
+
+  test('daily summary still sends the counts when the audit chain cannot be read', async () => {
+    const publish = jest.fn().mockResolvedValue({});
+    const env = { OPS_TOPIC_ARN: 'arn:aws:sns:us-east-1:000000000000:ffm-ops-alerts' };
+    const chainHead = async () => { throw new Error('column "chain_seq" does not exist'); };
+    await expect(worker.dailySummary({ summary: async () => counts, chainHead, publish, env, log: log() }))
+      .resolves.toMatchObject({ task: 'daily-summary', chainSeq: null });
+    expect(publish.mock.calls[0][0].Message).toContain('Audit chain head: not available');
   });
 
   test('daily summary without a topic fails loudly instead of doing nothing', async () => {
-    await expect(worker.dailySummary({ summary: async () => counts, publish: jest.fn(), env: {}, log: log() }))
+    await expect(worker.dailySummary({ summary: async () => counts, chainHead: async () => head, publish: jest.fn(), env: {}, log: log() }))
       .rejects.toThrow('OPS_TOPIC_ARN');
   });
 
