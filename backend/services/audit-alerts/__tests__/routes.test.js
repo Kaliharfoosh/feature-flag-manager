@@ -123,6 +123,22 @@ describe('GET /audit/export.csv', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.text.split('\r\n')[0]).toBe('at,actor,category,action,targetType,targetId,requestId,details');
     expect(res.text).toContain('"flag.created"');
+    // The export itself is recorded, with the row count and the range (ST-23).
+    expect(insertedActions(pool.query)).toContain('audit.exported');
+    const [, params] = pool.query.mock.calls.find(([sql, p]) => sql.startsWith('INSERT INTO audit_events') && p[4] === 'audit.exported');
+    expect(params.slice(0, 4)).toEqual([teamId, users.admin.id, 'admin@acme.test', 'security']);
+    expect(JSON.parse(params[7])).toEqual({ count: 1, from: '2026-11-01T00:00:00.000Z', to: '2026-11-14T00:00:00.000Z' });
+  });
+
+  test('no audit row, no file: if audit.exported cannot be written the export is a 500 (ST-23)', async () => {
+    const { agent } = await signIn('admin');
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.startsWith('INSERT INTO audit_events') && params[4] === 'audit.exported') throw new Error('permission denied');
+      return fakeQuery(sql, params);
+    });
+    const res = await agent.get(`${api}/audit/export.csv`).expect(500);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(res.text).not.toContain('at,actor,category');
   });
 
   test('a Developer gets 403 and the refusal is recorded (AUD-12, ST-12)', async () => {

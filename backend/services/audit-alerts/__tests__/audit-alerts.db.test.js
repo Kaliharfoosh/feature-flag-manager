@@ -235,4 +235,15 @@ describeDb('alerts and audit queries against Postgres', () => {
     expect(events).toHaveLength(1);
     expect(events[0].details).toEqual({ name: '=HYPERLINK("x")' });
   });
+
+  test('an audit.exported row keeps its range and count, and raises no alert (ST-23)', async () => {
+    const { alert } = await audit.record(client, req('admin@it.test', teamId), {
+      category: 'security', action: 'audit.exported', targetType: 'audit_log',
+      details: { count: 12, from: '2026-11-01T00:00:00.000Z', to: '2026-11-14T00:00:00.000Z', category: 'change' },
+    });
+    expect(alert).toBeNull();
+    const { items } = await query.listEvents(teamId, schema.parseAuditList({ action: 'audit.exported' }), client);
+    expect(items[0]).toMatchObject({ category: 'security', targetType: 'audit_log',
+      details: { count: 12, from: '2026-11-01T00:00:00.000Z', to: '2026-11-14T00:00:00.000Z', category: 'change' } });
+  });
 });

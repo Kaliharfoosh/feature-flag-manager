@@ -408,7 +408,8 @@ An audit event as returned by the API:
 - Who: Admin
 - Same filters as `GET /audit`, no paging.
 - `200 OK`, `Content-Type: text/csv`, `Content-Disposition: attachment; filename="audit-<from>-<to>.csv"`. Columns: `at, actor, category, action, targetType, targetId, requestId, details`. Values starting with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets do not run them as formulas.
-- Errors: `400`, `401`, `403 FORBIDDEN` (Developer).
+- Errors: `400`, `401`, `403 FORBIDDEN` (Developer), `500` if the export could not be audited (no file is sent).
+- Audit: `audit.exported` (security event) with `count`, and `from`, `to`, `category` when given. It is written before the file is sent (ST-23).
 
 ### GET /monitoring — security dashboard numbers
 
