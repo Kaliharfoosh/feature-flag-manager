@@ -1,4 +1,4 @@
-// S2 security tests (docs/api-test-plan.md: ST-03, ST-04, ST-05, prod rule). Signs in as the
+// S2 security tests (docs/api-test-plan.md: ST-03, ST-04, ST-05, ST-21, prod rule). Signs in as the
 // seeded Developer, tries requests that MUST be refused, and prints expected vs actual.
 // Nothing is changed: every request below is refused before any write.
 //
@@ -92,6 +92,15 @@ function check(id, test, expected, actual, pass) {
   // Ownership: another team's (or a made-up) flag id answers 404, never 403
   r = await call('GET', '/rollouts/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
   check('ST-03', 'GET /rollouts for a flag id we do not own', '404 NOT_FOUND', `${r.status} ${r.json?.error?.code}`, r.status === 404);
+
+  // ST-21: another website may not read our API from a browser. The browser only shows the answer
+  // to a page when Access-Control-Allow-Origin names that page's address, so it must be missing.
+  for (const [id, label, path] of [['ST-21a', 'GET /health', '/health'], ['ST-21b', 'GET /rollouts/:id (signed in)', `/rollouts/${flag.id}`]]) {
+    const res = await fetch(`${API}${path}`, { headers: { Origin: 'https://evil.example', Cookie: cookie } });
+    const allow = res.headers.get('access-control-allow-origin');
+    check(id, `Origin https://evil.example: ${label}`, 'no Access-Control-Allow-Origin',
+      allow ? `Access-Control-Allow-Origin: ${allow}` : 'none', !allow);
+  }
 
   await call('POST', '/auth/logout', { csrf });
   console.log(`\nS2 live security check against ${BASE}  (${new Date().toISOString()})\n`);
