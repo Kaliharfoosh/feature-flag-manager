@@ -12,6 +12,7 @@
 const github = require('./github');
 const queue = require('./queue');
 const query = require('./query');
+const auditChain = require('../../shared/audit-chain');
 const logger = require('../../shared/logger');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -88,7 +89,10 @@ const LINES = [
   ]],
 ];
 
-function summaryText(s, now = new Date()) {
+// The last line publishes the newest row of the audit hash chain (migration 005). Once it is in
+// SNS it is out of the database's reach: npm run audit:verify -- <seq>:<hash> later shows whether
+// the log still contains that exact row, so the chain cannot be rewritten unnoticed.
+function summaryText(s, now = new Date(), chainHead = null) {
   const day = now.toISOString().slice(0, 10);
   const width = Math.max(...LINES.flatMap(([, rows]) => rows.map(([, label]) => label.length)));
   const body = LINES.map(([section, rows]) => [
@@ -98,7 +102,8 @@ function summaryText(s, now = new Date()) {
   return {
     subject: `FFM daily audit summary ${day}`,
     message: `Feature Flag Manager, all teams, last ${s.hours} hours (to ${now.toISOString().slice(0, 16)}Z)\n\n${body}\n\n`
-      + 'Details per team: the Monitoring page and the audit log.\n',
+      + 'Details per team: the Monitoring page and the audit log.\n'
+      + (chainHead && chainHead.hash ? `\nAudit chain head: ${chainHead.seq}:${chainHead.hash}\n` : '\nAudit chain head: not available\n'),
   };
 }
 
@@ -109,13 +114,23 @@ function publishToSns(input) {
   return snsClient.send(new PublishCommand(input));
 }
 
-async function dailySummary({ summary = query.platformSummary, publish = publishToSns, env = process.env, now = new Date(), log = logger } = {}) {
+async function dailySummary({
+  summary = query.platformSummary, chainHead = auditChain.head, publish = publishToSns, env = process.env,
+  now = new Date(), log = logger,
+} = {}) {
   if (!env.OPS_TOPIC_ARN) throw new Error('OPS_TOPIC_ARN is not set.');
   const counts = await summary(24);
-  const { subject, message } = summaryText(counts, now);
+  // The counts still go out if the chain cannot be read (e.g. migration 005 not applied yet).
+  let head = { seq: null, hash: null };
+  try {
+    head = await chainHead();
+  } catch (err) {
+    log.warn({ task: 'daily-summary', reason: err.message }, 'alert-worker: audit chain head not available');
+  }
+  const { subject, message } = summaryText(counts, now, head);
   await publish({ TopicArn: env.OPS_TOPIC_ARN, Subject: subject, Message: message });
-  log.info({ task: 'daily-summary', ...counts }, 'alert-worker: daily summary published');
-  return { task: 'daily-summary', ...counts };
+  log.info({ task: 'daily-summary', ...counts, chainSeq: head.seq }, 'alert-worker: daily summary published');
+  return { task: 'daily-summary', ...counts, chainSeq: head.seq };
 }
 
 // The Lambda entry point: SQS messages, or one of the scheduled jobs.

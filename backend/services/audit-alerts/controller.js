@@ -19,9 +19,16 @@ async function auditSummary(req, res) {
   res.json(await query.summary(req.user.teamId, days));
 }
 
+// A bulk read of the log is itself recorded (audit.exported, a security event), and before the file
+// is sent: if that row cannot be written the export fails with 500, so no export goes untraced.
 async function exportAudit(req, res) {
   const filters = schema.parseAuditExport(req.query);
   const events = await query.exportEvents(req.user.teamId, filters);
+  const details = { count: events.length };
+  if (filters.from) details.from = filters.from.toISOString();
+  if (filters.to) details.to = filters.to.toISOString();
+  if (filters.category) details.category = filters.category;
+  await audit.record(pool, req, { category: 'security', action: 'audit.exported', targetType: 'audit_log', details });
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', `attachment; filename="${csv.filename(filters)}"`);
   res.send(csv.toCsv(events));

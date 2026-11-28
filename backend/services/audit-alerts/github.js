@@ -36,15 +36,21 @@ const inline = (value) => (value === null || value === undefined || value === ''
   ? '—'
   : `\`${noMentions(String(value).replace(/[`\r\n]/g, ' ').slice(0, 200))}\``);
 
+// Issues can be read by anyone who can see the repository, so no full email address goes into
+// one: admin@acme.test becomes "a*** at acme.test" (enough to tell who, not enough to phish).
+// " at " rather than "@", so the masked text cannot turn into an @mention either.
+const EMAIL = /([A-Za-z0-9])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
+const maskEmails = (text) => String(text).replace(EMAIL, '$1*** at $2');
+
 function issueTitle(alert) {
-  return noMentions(String(alert.title).replace(/[\r\n]+/g, ' ')).slice(0, 200);
+  return maskEmails(noMentions(String(alert.title).replace(/[\r\n]+/g, ' '))).slice(0, 200);
 }
 
 function issueBody(alert, event) {
   // details was redacted by shared/audit.js before it was stored; ` keeps it valid JSON
   // while making a ``` fence inside it impossible.
   const details = JSON.stringify(event.details ?? {}, null, 2).replace(/`/g, '\\u0060');
-  return [
+  return maskEmails([
     `**Rule:** ${inline(alert.rule)}`,
     `**Action:** ${inline(event.action)}`,
     `**Actor:** ${inline(event.actor_label)}`,
@@ -59,7 +65,7 @@ function issueBody(alert, event) {
     '```',
     '',
     '_Raised automatically by Feature Flag Manager._',
-  ].join('\n');
+  ].join('\n'));
 }
 
 // One POST to the GitHub REST API. Resolves { number, url } or throws a 502 UPSTREAM_FAILED.
@@ -225,5 +231,5 @@ async function listAlerts(teamId, db = pool) {
 
 module.exports = {
   createIssue, deliver, deliverPending, findAlertForEvent, listAlerts, alertIdsOfTeam, stuckAlertIds, toApi,
-  issueTitle, issueBody, TIMEOUT_MS,
+  issueTitle, issueBody, maskEmails, TIMEOUT_MS,
 };

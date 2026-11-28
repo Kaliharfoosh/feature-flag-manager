@@ -38,6 +38,8 @@ const ALLOWED_DETAIL_KEYS = new Set([
   'rule', 'rules',
   // security events
   'reason', 'method', 'path', 'status', 'requiredRole', 'count', 'rateLimited',
+  // audit export: the date range and category filter (dates as ISO strings)
+  'from', 'to', 'category',
 ]);
 
 // Belt and braces: a raw API key is redacted wherever it appears, even under an allowed name

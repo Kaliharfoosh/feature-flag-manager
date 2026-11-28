@@ -84,8 +84,20 @@ describe('issue text', () => {
     expect(github.issueTitle({ title: 'Hi @team\nnext line' })).toBe('Hi @​team next line');
   });
 
-  test('an email address is left alone', () => {
-    expect(github.issueTitle({ title: 'by admin@acme.test' })).toBe('by admin@acme.test');
+  test('no full email address reaches an issue, in the title, the actor or the details (ST-24)', () => {
+    expect(github.issueTitle({ title: 'Prod change: flag.toggled on flag f1 by admin@acme.test' }))
+      .toBe('Prod change: flag.toggled on flag f1 by a*** at acme.test');
+    const body = github.issueBody(alertRow, { ...eventRow, details: { after: { userId: 'jane.doe+vip@shop.example.co.uk' } } });
+    expect(body).toContain('**Actor:** `a*** at acme.test`');
+    expect(body).toContain('"userId": "j*** at shop.example.co.uk"');
+    expect(body).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]/);
+  });
+
+  test('masking keeps other text and never creates an @mention', () => {
+    expect(github.maskEmails('api-key:ffm_prd_Ab12Cd and anonymous')).toBe('api-key:ffm_prd_Ab12Cd and anonymous');
+    expect(github.maskEmails('x@y')).toBe('x@y'); // no domain with a dot: not an address
+    expect(github.maskEmails('mail a@b.io, c@d.io')).toBe('mail a*** at b.io, c*** at d.io');
+    expect(github.issueTitle({ title: 'by admin@acme.test' })).not.toContain('@');
   });
 });
 

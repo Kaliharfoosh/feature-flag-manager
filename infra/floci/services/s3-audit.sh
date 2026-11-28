@@ -12,6 +12,9 @@ set -euo pipefail
 #   Amazon EventBridge Scheduler (4th service): ffm-alert-sweeper every 10 minutes puts alerts that
 #                    never reached the worker back on the queue; ffm-daily-audit-summary at 06:00 UTC
 #                    posts yesterday's counts (all teams, numbers only) to ffm-ops-alerts.
+#   Encryption at rest: the three queues use SQS-managed keys (SSE-SQS); the topic uses its own KMS
+#                    key alias/ffm-ops-alerts, which CloudWatch alarms, EventBridge and the worker may
+#                    use (an AWS-managed aws/sns key would refuse the alarm).
 #   (plumbing, not counted) Lambda ffm-alert-worker, IAM roles ffm-alert-worker-role and
 #   ffm-scheduler-role, Secrets Manager ffm/worker-db + ffm/github-token (only the worker reads it).
 #
@@ -25,6 +28,7 @@ cd "$REPO"
 
 ENV_FILE="${ENV_FILE:-.env}"
 TOPIC="ffm-ops-alerts"
+OPS_KEY_ALIAS="alias/ffm-ops-alerts"
 INBOX="ffm-ops-inbox"
 QUEUE="ffm-alerts-queue"
 DLQ="ffm-alerts-dlq"
@@ -82,27 +86,51 @@ else
 fi
 echo "[1/8] done"
 
-echo "=== [2/8] SNS: ${TOPIC} (+ ${INBOX} subscribed, to show delivery) ==="
+echo "=== [2/8] SNS: ${TOPIC} (+ ${INBOX} subscribed, to show delivery), encrypted at rest ==="
+# The topic's own KMS key. The account statement lets IAM policies grant use of it (the worker's
+# does, step 5); the services that publish alarms and events get it here, for this topic only.
+OPS_KEY_ID=$(awsl kms describe-key --key-id "$OPS_KEY_ALIAS" --query KeyMetadata.KeyId --output text 2>/dev/null || true)
+if [ -z "$OPS_KEY_ID" ] || [ "$OPS_KEY_ID" = "None" ]; then
+  OPS_KEY_ID=$(awsl kms create-key --description "S3: encrypts messages in ${TOPIC}" --key-usage ENCRYPT_DECRYPT \
+    --key-spec SYMMETRIC_DEFAULT --query KeyMetadata.KeyId --output text)
+  awsl kms create-alias --alias-name "$OPS_KEY_ALIAS" --target-key-id "$OPS_KEY_ID"
+fi
+OPS_KEY_ARN="arn:aws:kms:${REGION}:${ACCOUNT_ID}:key/${OPS_KEY_ID}"
+cat > "$TMP/ops-key-policy.json" <<JSON
+{ "Version": "2012-10-17", "Statement": [
+  { "Sid": "AccountAdminAndIamPolicies", "Effect": "Allow", "Principal": { "AWS": "arn:aws:iam::${ACCOUNT_ID}:root" },
+    "Action": "kms:*", "Resource": "*" },
+  { "Sid": "AlarmsAndEventsPublishToTheOpsTopicOnly", "Effect": "Allow",
+    "Principal": { "Service": ["cloudwatch.amazonaws.com", "events.amazonaws.com"] },
+    "Action": ["kms:GenerateDataKey*", "kms:Decrypt"], "Resource": "*",
+    "Condition": { "StringEquals": { "kms:EncryptionContext:aws:sns:topicArn": "${TOPIC_ARN}" } } } ] }
+JSON
+awsl kms put-key-policy --key-id "$OPS_KEY_ID" --policy-name default --policy "file://$TMP/ops-key-policy.json"
 awsl sns create-topic --name "$TOPIC" >/dev/null
+awsl sns set-topic-attributes --topic-arn "$TOPIC_ARN" --attribute-name KmsMasterKeyId --attribute-value "$OPS_KEY_ARN"
 awsl sqs create-queue --queue-name "$INBOX" >/dev/null
+awsl sqs set-queue-attributes --queue-url "$(queue_url "$INBOX")" --attributes SqsManagedSseEnabled=true
 if [ -z "$(awsl sns list-subscriptions-by-topic --topic-arn "$TOPIC_ARN" \
       --query "Subscriptions[?Endpoint=='${INBOX_ARN}'].SubscriptionArn" --output text)" ]; then
   awsl sns subscribe --topic-arn "$TOPIC_ARN" --protocol sqs --notification-endpoint "$INBOX_ARN" >/dev/null
 fi
 echo "  topic       ${TOPIC_ARN}"
-echo "  subscriber  ${INBOX} (SQS)"
+echo "  subscriber  ${INBOX} (SQS, SSE-SQS)"
+echo "  encryption  ${TOPIC}: KMS ${OPS_KEY_ALIAS}"
 echo "[2/8] done"
 
 echo "=== [3/8] SQS: ${QUEUE} -> ${DLQ} after ${MAX_TRIES} tries ==="
 awsl sqs create-queue --queue-name "$DLQ" --attributes MessageRetentionPeriod=1209600 >/dev/null
 cat > "$TMP/queue-attributes.json" <<JSON
-{ "VisibilityTimeout": "${VISIBILITY}",
+{ "VisibilityTimeout": "${VISIBILITY}", "SqsManagedSseEnabled": "true",
   "RedrivePolicy": "{\"deadLetterTargetArn\":\"${DLQ_ARN}\",\"maxReceiveCount\":\"${MAX_TRIES}\"}" }
 JSON
 awsl sqs create-queue --queue-name "$QUEUE" --attributes "file://$TMP/queue-attributes.json" >/dev/null 2>&1 || true
 QUEUE_URL=$(queue_url "$QUEUE")
 DLQ_URL=$(queue_url "$DLQ")
 awsl sqs set-queue-attributes --queue-url "$QUEUE_URL" --attributes "file://$TMP/queue-attributes.json"
+# Encrypted at rest with SQS-managed keys: no key policy to manage, and SNS can still deliver.
+awsl sqs set-queue-attributes --queue-url "$DLQ_URL" --attributes SqsManagedSseEnabled=true
 # Queue policy (a second lock): only the alert-raising functions may send, only the worker may read.
 node -e "
   const [acc, region, queueArn, worker, ...producers] = process.argv.slice(1);
@@ -126,8 +154,8 @@ node -e "
   require('fs').writeFileSync('$TMP/dlq-queue-policy.json', JSON.stringify({ Policy: JSON.stringify(policy) }));
 " "$ACCOUNT_ID" "$DLQ_ARN" ffm-audit-role
 awsl sqs set-queue-attributes --queue-url "$DLQ_URL" --attributes "file://$TMP/dlq-queue-policy.json"
-echo "  queue      ${QUEUE_URL} (visibility ${VISIBILITY} s, DLQ after ${MAX_TRIES})"
-echo "  DLQ         ${DLQ_URL} (kept 14 days)"
+echo "  queue      ${QUEUE_URL} (visibility ${VISIBILITY} s, DLQ after ${MAX_TRIES}, SSE-SQS)"
+echo "  DLQ         ${DLQ_URL} (kept 14 days, SSE-SQS)"
 echo "[3/8] done"
 
 echo "=== [4/8] Secrets: ${DB_SECRET}, ${GH_SECRET} (only ${WORKER_ROLE} may read them) ==="
@@ -175,6 +203,8 @@ cat > "$TMP/worker-policy.json" <<JSON
     "Resource": "${QUEUE_ARN}" },
   { "Sid": "DailySummaryOnlyToTheOpsTopic", "Effect": "Allow", "Action": "sns:Publish",
     "Resource": "${TOPIC_ARN}" },
+  { "Sid": "EncryptOnlyForTheOpsTopic", "Effect": "Allow", "Action": ["kms:GenerateDataKey", "kms:Decrypt"],
+    "Resource": "${OPS_KEY_ARN}" },
   { "Sid": "WriteOnlyItsOwnLogs", "Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
     "Resource": "arn:aws:logs:${REGION}:${ACCOUNT_ID}:log-group:${WORKER_LOGS}:*" } ] }
 JSON
@@ -357,7 +387,15 @@ for entry in "${SCHEDULES[@]}"; do
     echo "  schedule ${name}  FAILED"; FAILED=1
   fi
 done
-# 4. The alarm is wired to the topic.
+# 4. Encryption at rest: SSE-SQS on the three queues, the KMS key on the topic.
+for url in "$QUEUE_URL" "$DLQ_URL" "$INBOX_URL"; do
+  sse=$(awsl sqs get-queue-attributes --queue-url "$url" --attribute-names SqsManagedSseEnabled \
+        --query Attributes.SqsManagedSseEnabled --output text)
+  if [ "$sse" = "true" ]; then echo "  encrypted ${url##*/}  ok (SSE-SQS)"; else echo "  encrypted ${url##*/}  FAILED (${sse})"; FAILED=1; fi
+done
+topic_key=$(awsl sns get-topic-attributes --topic-arn "$TOPIC_ARN" --query Attributes.KmsMasterKeyId --output text)
+if [ "$topic_key" = "$OPS_KEY_ARN" ]; then echo "  encrypted ${TOPIC}  ok (${OPS_KEY_ALIAS})"; else echo "  encrypted ${TOPIC}  FAILED (${topic_key})"; FAILED=1; fi
+# 5. The alarm is wired to the topic.
 if [ "$(awsl cloudwatch describe-alarms --alarm-names "$ALARM" --query 'MetricAlarms[0].AlarmActions[0]' --output text)" = "$TOPIC_ARN" ]; then
   echo "  alarm -> SNS         ok"
 else
