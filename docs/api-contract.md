@@ -329,7 +329,8 @@ Admin-only key management is implemented in `backend/services/keys` and the `/ke
 All three endpoints use the session cookie, scope every database read/write to the signed-in
 team, and return `Cache-Control: no-store`. API keys cannot authenticate to these routes.
 Writes require `X-CSRF-Token`; Developer requests return `403 FORBIDDEN` before accessing keys.
-Only creation returns the raw key. Only its SHA-256 hash is stored; list and audit rows never
+Only creation returns the raw key. Only its HMAC-SHA256 hash with a server-side pepper
+(`API_KEY_PEPPER`, kept outside the database) is stored; list and audit rows never
 contain the raw key or hash. Changes, audit rows and key-change alerts commit atomically.
 Alerts are delivered after commit through the existing GitHub/SQS integration.
 

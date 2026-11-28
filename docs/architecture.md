@@ -124,7 +124,7 @@ One database, reached by every service through the limited login `ffm_app` (righ
 | `login_attempts` | S1 | append-only for `ffm_app`; drives the lockout (5 failures per email or IP in 15 minutes) |
 | `flags`, `flag_environments` | S1 | every row has `team_id`; `version` for optimistic locking |
 | `rollouts`, `user_rules` | S2 | one rollout per flag and environment; allow/block entries |
-| `api_keys`, `api_key_usage` | S1 creates keys, S2 checks them | only the SHA-256 of a key is stored; usage holds the per-minute count for the rate limit |
+| `api_keys`, `api_key_usage` | S1 creates keys, S2 checks them | only HMAC-SHA256(pepper, key) is stored, the pepper lives outside the database (`key_hash_alg` shows old keys not yet upgraded); usage holds the per-minute count for the rate limit |
 | `audit_events` | every service, through `shared/audit.js` | append-only for `ffm_app` (no UPDATE, DELETE or TRUNCATE) |
 | `alert_rules`, `alerts` | S3 | one alert per rule hit; its GitHub issue status |
 
@@ -207,7 +207,8 @@ erDiagram
     text env "the key decides the env"
     text name
     text prefix "safe to show"
-    text key_hash UK "SHA-256, never the key"
+    text key_hash UK "HMAC-SHA256 with the pepper, never the key"
+    text key_hash_alg "sha256 (old, upgraded on use) or hmac-sha256"
     uuid created_by FK
     timestamptz last_used_at
     timestamptz revoked_at
@@ -320,7 +321,7 @@ sequenceDiagram
   participant A as Express API (eval)
   participant D as Neon
   S->>A: POST /api/v1/evaluations/batch<br/>Authorization: Bearer ffm_stg_… {userId, flagKeys}
-  A->>D: find key by SHA-256 → team + env (not revoked)
+  A->>D: find key by HMAC-SHA256(pepper, key) → team + env (not revoked)
   A->>D: count this minute in api_key_usage (≤ 120, else 429 + Retry-After)
   A->>D: one query: flags, env switch, percentage, allow/block for that env only
   A->>A: archived → off · env off → off · blocked → off · allowed → on · else bucket < %
