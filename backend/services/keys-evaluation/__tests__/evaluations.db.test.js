@@ -5,7 +5,7 @@ const { Client } = require('pg');
 const rollouts = require('../rollouts');
 const evaluations = require('../evaluations');
 const { evaluate } = require('../evaluate');
-const { newKey } = require('../../../shared/api-keys');
+const { newKey, hashKey, legacyHashKey } = require('../../../shared/api-keys');
 
 const url = process.env.DATABASE_URL;
 const describeDb = url ? describe : describe.skip;
@@ -83,10 +83,32 @@ describeDb('rollouts and evaluations against Postgres', () => {
     });
 
     test('findKey finds the key by its hash only', async () => {
-      expect(await evaluations.findKey(client, key.keyHash)).toMatchObject({ teamId, env: 'staging', prefix: key.prefix, revoked: false });
-      expect(await evaluations.findKey(client, newKey('staging').keyHash)).toBeNull();
+      expect(await evaluations.findKey(client, key.raw)).toMatchObject({ teamId, env: 'staging', prefix: key.prefix, revoked: false });
+      expect(await evaluations.findKey(client, newKey('staging').raw)).toBeNull();
       await client.query('UPDATE api_keys SET revoked_at = now() WHERE key_hash = $1', [key.keyHash]);
-      expect((await evaluations.findKey(client, key.keyHash)).revoked).toBe(true);
+      expect((await evaluations.findKey(client, key.raw)).revoked).toBe(true);
+    });
+
+    test('a new key is stored peppered (key_hash_alg hmac-sha256), never as the raw key or plain SHA-256', async () => {
+      const { rows: [row] } = await client.query('SELECT key_hash, key_hash_alg FROM api_keys WHERE prefix = $1', [key.prefix]);
+      expect(row).toEqual({ key_hash: hashKey(key.raw), key_hash_alg: 'hmac-sha256' });
+      expect(row.key_hash).not.toBe(legacyHashKey(key.raw));
+    });
+
+    test('a key stored before the pepper is found once by its old hash and rewritten in place', async () => {
+      const old = newKey('staging');
+      await client.query(
+        "INSERT INTO api_keys (team_id, env, name, prefix, key_hash, key_hash_alg) VALUES ($1, 'staging', 'old key', $2, $3, 'sha256')",
+        [teamId, old.prefix, legacyHashKey(old.raw)],
+      );
+      const first = await evaluations.findKey(client, old.raw);
+      expect(first).toMatchObject({ teamId, env: 'staging', prefix: old.prefix, revoked: false, upgraded: true });
+
+      const { rows: [row] } = await client.query('SELECT key_hash, key_hash_alg FROM api_keys WHERE prefix = $1', [old.prefix]);
+      expect(row).toEqual({ key_hash: hashKey(old.raw), key_hash_alg: 'hmac-sha256' });
+
+      const second = await evaluations.findKey(client, old.raw);
+      expect(second).toMatchObject({ id: first.id, upgraded: false });
     });
 
     test('loadSetting: off and 0% by default, then on at 100% for everyone', async () => {
@@ -138,7 +160,7 @@ describeDb('rollouts and evaluations against Postgres', () => {
     });
 
     test('countRequest: 120 allowed, the 121st is the first refusal, then refused without writing', async () => {
-      const { id } = await evaluations.findKey(client, key.keyHash);
+      const { id } = await evaluations.findKey(client, key.raw);
       for (let i = 0; i < evaluations.RATE_LIMIT; i += 1) {
         expect(await evaluations.countRequest(client, id)).toEqual({ allowed: true, firstRefusal: false });
       }
@@ -149,7 +171,7 @@ describeDb('rollouts and evaluations against Postgres', () => {
     });
 
     test('countRequest: an old minute is tidied up when a new minute starts', async () => {
-      const { id } = await evaluations.findKey(client, key.keyHash);
+      const { id } = await evaluations.findKey(client, key.raw);
       await client.query(
         "INSERT INTO api_key_usage (key_id, window_start, count) VALUES ($1, date_trunc('minute', now()) - interval '5 minutes', 120)", [id],
       );
@@ -165,7 +187,7 @@ describeDb('rollouts and evaluations against Postgres', () => {
     });
 
     test('touchKey sets lastUsedAt, then not again within a minute', async () => {
-      const { id } = await evaluations.findKey(client, key.keyHash);
+      const { id } = await evaluations.findKey(client, key.raw);
       await evaluations.touchKey(client, id);
       const { rows: [first] } = await client.query('SELECT last_used_at FROM api_keys WHERE id = $1', [id]);
       expect(first.last_used_at).not.toBeNull();

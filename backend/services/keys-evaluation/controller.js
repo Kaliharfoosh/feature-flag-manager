@@ -7,7 +7,7 @@ const rollouts = require('./rollouts');
 const evaluations = require('./evaluations');
 const rules = require('./rules');
 const { evaluate } = require('./evaluate');
-const { hashKey, readBearer } = require('../../shared/api-keys');
+const { readBearer } = require('../../shared/api-keys');
 const audit = require('../../shared/audit');
 const github = require('../audit-alerts/github');
 
@@ -119,7 +119,8 @@ async function withApiKey(req, res, parse, load) {
   let data;
   let usage;
   try {
-    key = await evaluations.findKey(pool, hashKey(raw));
+    key = await evaluations.findKey(pool, raw);
+    if (key?.upgraded) req.log.info({ prefix: key.prefix }, 'evaluations: old API key hash upgraded to HMAC with the pepper');
     if (key && !key.revoked) {
       // Rate limit before the flag is read, so a flood costs as little as possible.
       usage = await evaluations.countRequest(pool, key.id);
@@ -127,7 +128,9 @@ async function withApiKey(req, res, parse, load) {
     }
   } catch (err) {
     // The contract promises 503 here so client apps know to treat the flag as off.
-    req.log.error({ err }, 'evaluations: database unavailable');
+    // A missing pepper also lands here: no key can be checked, so none is accepted (fail closed).
+    if (err.code === 'PEPPER_MISSING') req.log.error({ err }, 'evaluations: API_KEY_PEPPER is not set, refusing every key');
+    else req.log.error({ err }, 'evaluations: database unavailable');
     audit.recordSecurity(req, 'server.error', { method: req.method, path: req.originalUrl.split('?')[0], status: 503 });
     throw httpError(503, 'DB_UNAVAILABLE', 'Flag service is unavailable. Treat the flag as off.');
   }
