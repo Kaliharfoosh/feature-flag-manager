@@ -1,14 +1,32 @@
 // Database reads for POST /evaluations (S2). No HTTP here; controller.js picks the status codes.
 // Everything is scoped by the API key's team and environment, never by anything in the body.
+const { hashKey, legacyHashKey } = require('../../shared/api-keys');
 
-// Looks a key up by the SHA-256 of the raw key. Returns { id, teamId, env, prefix, revoked } or null.
-async function findKey(db, keyHash) {
+// Looks a key up by its peppered hash (HMAC-SHA256). Returns
+// { id, teamId, env, prefix, revoked, upgraded } or null.
+// A key created before the pepper is still stored as plain SHA-256: it is found by that hash
+// ONCE, and its row is rewritten with the peppered hash in the same call (upgraded: true).
+// One query either way. Throws PepperMissingError when API_KEY_PEPPER is not set (fail closed).
+async function findKey(db, raw) {
+  const peppered = hashKey(raw);
+  const legacy = legacyHashKey(raw);
   const { rows: [key] } = await db.query(
-    `SELECT id, team_id AS "teamId", env, prefix, revoked_at IS NOT NULL AS revoked
-     FROM api_keys WHERE key_hash = $1`,
-    [keyHash],
+    `SELECT id, team_id AS "teamId", env, prefix, revoked_at IS NOT NULL AS revoked,
+            key_hash = $2 AS legacy
+     FROM api_keys WHERE key_hash IN ($1, $2)
+     ORDER BY key_hash = $2 LIMIT 1`,
+    [peppered, legacy],
   );
-  return key ?? null;
+  if (!key) return null;
+  const { legacy: isLegacy, ...found } = key;
+  if (isLegacy) {
+    await db.query(
+      `UPDATE api_keys SET key_hash = $1, key_hash_alg = 'hmac-sha256'
+       WHERE id = $2 AND key_hash = $3`,
+      [peppered, found.id, legacy],
+    );
+  }
+  return { ...found, upgraded: isLegacy };
 }
 
 // Everything evaluate() needs for one flag in one environment, in a single query.

@@ -21,7 +21,7 @@ process.env.LOG_LEVEL = 'silent';
 const app = require('../../../app');
 const { pool } = require('../../../db/pool');
 const authService = require('../../auth/service');
-const { newKey } = require('../../../shared/api-keys');
+const { newKey, hashKey, legacyHashKey } = require('../../../shared/api-keys');
 
 const api = '/api/v1';
 const teamId = '699df5c7-e092-4a81-b7cb-14d6ea382378';
@@ -44,8 +44,13 @@ function fakeQuery(sql, params = []) {
     db.rollout = { percentage: params[2].toFixed(2), version: db.rollout.version + 1 };
     return { rows: [{ ...db.rollout, updatedAt: new Date('2026-11-20T10:00:00Z') }] };
   }
-  if (sql.includes('FROM api_keys WHERE key_hash')) {
-    return { rows: db.key && params[0] === db.key.keyHash ? [{ id: 'k1', teamId, env: db.key.env, prefix: db.key.prefix, revoked: db.key.revoked }] : [] };
+  if (sql.includes('FROM api_keys WHERE key_hash')) { // findKey: params = [peppered, legacy]
+    const hit = db.key && params.includes(db.key.stored);
+    return { rows: hit ? [{ id: 'k1', teamId, env: db.key.env, prefix: db.key.prefix, revoked: db.key.revoked, legacy: db.key.stored === params[1] }] : [] };
+  }
+  if (sql.startsWith('UPDATE api_keys SET key_hash')) { // findKey upgrading an old key
+    if (db.key && params[2] === db.key.stored) db.key.stored = params[0];
+    return { rows: [] };
   }
   if (sql.startsWith('INSERT INTO api_key_usage')) {
     if (db.usage > params[1]) return { rows: [] }; // the real UPDATE stops at limit + 1
@@ -76,7 +81,7 @@ beforeEach(() => {
   db = {
     rollout: { percentage: '0.00', version: 3 },
     usage: 0, // requests this key has made this minute
-    key: { ...key, env: 'staging', revoked: false },
+    key: { ...key, stored: key.keyHash, env: 'staging', revoked: false }, // stored = what api_keys.key_hash holds
     setting: { archived: false, enabled: true, percentage: '100.00', allow: [], block: [] },
     // the team's flags for the batch tests
     batch: {
@@ -232,6 +237,29 @@ describe('POST /evaluations', () => {
     });
     const res = await call({ flagKey: 'new-checkout', userId: 'u-1' }).expect(503);
     expect(res.body.error.code).toBe('DB_UNAVAILABLE');
+  });
+
+  test('a key stored with the old plain SHA-256 still works, and its row is rewritten with the pepper', async () => {
+    db.key.stored = legacyHashKey(db.key.raw); // a key created before the pepper
+    const res = await call({ flagKey: 'new-checkout', userId: 'u-1' }).expect(200);
+    expect(res.body.enabled).toBe(true);
+    expect(db.key.stored).toBe(hashKey(db.key.raw)); // now HMAC-SHA256(pepper, key)
+    const upgrades = pool.query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE api_keys SET key_hash'));
+    expect(upgrades).toHaveLength(1);
+    expect(upgrades[0][0]).toContain("key_hash_alg = 'hmac-sha256'");
+    await call({ flagKey: 'new-checkout', userId: 'u-1' }).expect(200); // second use: no second rewrite
+    expect(pool.query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE api_keys SET key_hash'))).toHaveLength(1);
+  });
+
+  test('503 and no key accepted when API_KEY_PEPPER is missing or too short (fail closed)', async () => {
+    process.env.API_KEY_PEPPER = 'too-short';
+    try {
+      const res = await call({ flagKey: 'new-checkout', userId: 'u-1' }).expect(503);
+      expect(res.body.error.code).toBe('DB_UNAVAILABLE'); // the client treats the flag as off
+      expect(pool.query.mock.calls.some(([sql]) => sql.includes('FROM api_keys'))).toBe(false);
+    } finally {
+      delete process.env.API_KEY_PEPPER;
+    }
   });
 
   test('429 RATE_LIMITED after 120 requests in a minute, with Retry-After, logged once', async () => {
