@@ -236,6 +236,34 @@ describeDb('alerts and audit queries against Postgres', () => {
     expect(events[0].details).toEqual({ name: '=HYPERLINK("x")' });
   });
 
+  test('recentExports counts this user\'s exports and export refusals in the window only (ST-28)', async () => {
+    const userId = (await client.query(
+      `INSERT INTO users (team_id, email, name, password_hash, role) VALUES ($1, $2, 'Export Admin', 'x', 'admin') RETURNING id`,
+      [teamId, `export-${Date.now()}@it.test`],
+    )).rows[0].id;
+    const r = { id: 'exp', ip: '203.0.113.9', user: { id: userId, email: 'export@it.test', teamId } };
+    expect(await query.recentExports(teamId, userId, 60, client)).toEqual({ exports: 0, refusedAlready: false, retryAfterSeconds: 60 });
+    for (let i = 0; i < 2; i += 1) {
+      await audit.record(client, r, { category: 'security', action: 'audit.exported', details: { count: 1 } });
+    }
+    // Another user's export and one from two minutes ago do not count.
+    await audit.record(client, req('other@it.test', teamId), { category: 'security', action: 'audit.exported' });
+    await client.query(
+      `INSERT INTO audit_events (team_id, actor_id, actor_label, category, action, at)
+       VALUES ($1, $2, 'export@it.test', 'security', 'audit.exported', now() - interval '2 minutes')`,
+      [teamId, userId],
+    );
+    let recent = await query.recentExports(teamId, userId, 60, client);
+    expect(recent).toMatchObject({ exports: 2, refusedAlready: false });
+    expect(recent.retryAfterSeconds).toBeGreaterThan(0);
+    expect(recent.retryAfterSeconds).toBeLessThanOrEqual(60);
+
+    await audit.recordSecurity(r, 'rate_limit.hit', { reason: 'audit_export', count: 5 }, { db: client });
+    await audit.recordSecurity(r, 'rate_limit.hit', { reason: 'api_key', count: 120 }, { db: client });
+    recent = await query.recentExports(teamId, userId, 60, client);
+    expect(recent).toMatchObject({ exports: 2, refusedAlready: true });
+  });
+
   test('an audit.exported row keeps its range and count, and raises no alert (ST-23)', async () => {
     const { alert } = await audit.record(client, req('admin@it.test', teamId), {
       category: 'security', action: 'audit.exported', targetType: 'audit_log',

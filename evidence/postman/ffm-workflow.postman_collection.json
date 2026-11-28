@@ -2663,16 +2663,16 @@
           }
         },
         {
-          "name": "The refusals were recorded as security events",
+          "name": "ST-27 A Developer cannot read security events",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('200', () => pm.response.to.have.status(200));",
-                  "const mine = pm.response.json().items.filter((e) => e.actorLabel === pm.variables.replaceIn('{{devEmail}}'));",
-                  "pm.test('at least 4 access.denied events for the Developer', () => pm.expect(mine.length).to.be.at.least(4));"
+                  "pm.test('403 FORBIDDEN', () => pm.response.to.have.status(403));",
+                  "pm.test('no events in the answer', () => pm.expect(pm.response.json()).to.not.have.property('items'));",
+                  "pm.test('code FORBIDDEN', () => pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN'));"
                 ]
               }
             }
