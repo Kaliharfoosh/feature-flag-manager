@@ -1,9 +1,9 @@
 {
   "kind": "Local Floci resource and route verification",
-  "checkedAt": "2026-11-28T01:15:39.284Z",
-  "revision": "f1a0ce7",
+  "checkedAt": "2026-11-28T19:04:33.532Z",
+  "revision": "e21de0e",
   "endpoint": "http://localhost:4566",
-  "apiUrl": "http://7afd092504.execute-api.localhost.floci.io:4566",
+  "apiUrl": "http://4a2f509b5e.execute-api.localhost.floci.io:4566",
   "webUrl": "http://ffm-web.s3-website.localhost.floci.io:4566",
   "s1": {
     "bucket": "ffm-flag-snapshots",
@@ -15,7 +15,6 @@
       "prod-flag-change"
     ],
     "sesVerifiedSenders": [
-      "admin@example.test",
       "security@ffm.local"
     ]
   },
