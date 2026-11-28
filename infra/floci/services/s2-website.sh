@@ -3,7 +3,8 @@ set -euo pipefail
 # S2 (Habiba) on Floci: the React frontend as an S3 static website, calling ffm-http-api.
 #
 #   Amazon S3   bucket ffm-web, website hosting (index.html also answers unknown paths, so React
-#               routes like /flags/123/rollout work on reload), read-only public policy.
+#               routes like /flags/123/rollout work on reload), read-only public policy,
+#               default encryption at rest (SSE-S3, AES-256).
 #   The site:   http://ffm-web.s3-website.localhost.floci.io:4566
 #
 # The bucket was first made by hand for Lab 7 (16 Nov); this script makes it repeatable, and every
@@ -42,6 +43,11 @@ echo "[1/4] done"
 
 echo "=== [2/4] S3 bucket ${BUCKET}: website hosting + read-only public policy ==="
 ok awsl s3api create-bucket --bucket "$BUCKET"
+# Encryption at rest: every file S3 stores in this bucket is encrypted with S3-managed keys
+# (SSE-S3, AES-256). Readers do not notice anything: S3 decrypts when it serves a file. It protects
+# the stored copies (disks, backups); it does not hide the site, which is public on purpose.
+awsl s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"},"BucketKeyEnabled":true}]}'
 # index.html for "/" and for every unknown path, so the React router handles deep links.
 awsl s3api put-bucket-website --bucket "$BUCKET" \
   --website-configuration '{"IndexDocument":{"Suffix":"index.html"},"ErrorDocument":{"Key":"index.html"}}'
@@ -58,16 +64,26 @@ cat > "build/tmp-web-policy.json" <<JSON
 JSON
 awsl s3api put-bucket-policy --bucket "$BUCKET" --policy file://build/tmp-web-policy.json
 rm -f build/tmp-web-policy.json
-echo "  bucket      ${BUCKET} (website on, GetObject only)"
+echo "  bucket      ${BUCKET} (website on, GetObject only, encrypted AES256)"
 echo "[2/4] done"
 
 echo "=== [3/4] Upload (old files removed) ==="
 # Hashed assets can be cached for a long time; index.html must always be fetched fresh, or a
 # browser keeps loading the old bundle after a redeploy.
-awsl s3 sync "$OUT" "s3://${BUCKET}" --delete --exclude index.html \
+# --sse AES256 asks for encryption on every upload as well. On AWS the bucket default above would
+# be enough; Floci keeps the default but does not apply it to uploads (seen 28 Nov), so we ask.
+awsl s3 sync "$OUT" "s3://${BUCKET}" --delete --exclude index.html --sse AES256 \
   --cache-control "public, max-age=31536000, immutable" --only-show-errors
-awsl s3 cp "$OUT/index.html" "s3://${BUCKET}/index.html" \
+awsl s3 cp "$OUT/index.html" "s3://${BUCKET}/index.html" --sse AES256 \
   --cache-control "no-cache" --content-type "text/html" --only-show-errors
+# sync skips files that did not change, so files uploaded before encryption was added stay
+# unencrypted. Copy those onto themselves with encryption (content and headers stay the same).
+for key in $(awsl s3api list-objects-v2 --bucket "$BUCKET" --query 'Contents[].Key' --output text); do
+  if [ "$(awsl s3api head-object --bucket "$BUCKET" --key "$key" --query ServerSideEncryption --output text)" != AES256 ]; then
+    awsl s3 cp "s3://${BUCKET}/${key}" "s3://${BUCKET}/${key}" --sse AES256 --metadata-directive COPY --only-show-errors
+    echo "  encrypted   ${key} (was stored before encryption was switched on)"
+  fi
+done
 echo "  uploaded    $(awsl s3 ls "s3://${BUCKET}" --recursive | wc -l | tr -d ' ') files"
 echo "[3/4] done"
 
@@ -87,6 +103,16 @@ BUNDLE=$(curl -s "${WEB_ORIGIN}/" | grep -o 'assets/[^"]*\.js' | head -1)
 JS=$(curl -s "${WEB_ORIGIN}/${BUNDLE}")
 echo "$JS" | grep -q "$API_BASE" && pass "bundle calls ${API}               " || fail "bundle API address" "not ${API_BASE}"
 echo "$JS" | grep -q "X-Turnstile-Token" && pass "bundle sends the login bot check " || fail "bundle bot check"
+# Encryption at rest is switched on, and every file in the bucket is really stored encrypted.
+sse=$(awsl s3api get-bucket-encryption --bucket "$BUCKET" \
+  --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' --output text 2>/dev/null || true)
+[ "$sse" = AES256 ] && pass "bucket encryption default        AES256" || fail "bucket encryption" "default is '${sse}'"
+plain=""; total=0
+for key in $(awsl s3api list-objects-v2 --bucket "$BUCKET" --query 'Contents[].Key' --output text); do
+  total=$((total + 1))
+  [ "$(awsl s3api head-object --bucket "$BUCKET" --key "$key" --query ServerSideEncryption --output text)" = AES256 ] || plain="${plain} ${key}"
+done
+[ -z "$plain" ] && pass "all ${total} files stored encrypted  AES256" || fail "files not encrypted" "${plain# }"
 # The browser asks the API first (CORS preflight); the API must allow this site's origin.
 allow=$(curl -s -o /dev/null -D - -X OPTIONS "${API_BASE}/api/v1/auth/login" -H "Origin: ${WEB_ORIGIN}" \
   -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type,x-turnstile-token" \
