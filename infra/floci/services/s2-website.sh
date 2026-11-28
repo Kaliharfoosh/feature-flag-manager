@@ -92,6 +92,12 @@ allow=$(curl -s -o /dev/null -D - -X OPTIONS "${API_BASE}/api/v1/auth/login" -H 
   -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type,x-turnstile-token" \
   | tr -d '\r' | awk -F': ' 'tolower($1)=="access-control-allow-origin"{print $2}')
 [ "$allow" = "$WEB_ORIGIN" ] && pass "API allows this site (CORS)      " || fail "CORS" "allow-origin '${allow}'"
+# ST-21: the same preflight from any other website must get NO allow-origin, or the browser
+# would let that site call the API with the user's login cookie.
+evil=$(curl -s -o /dev/null -D - -X OPTIONS "${API_BASE}/api/v1/auth/login" -H "Origin: https://evil.example" \
+  -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type,x-turnstile-token" \
+  | tr -d '\r' | awk -F': ' 'tolower($1)=="access-control-allow-origin"{print $2}')
+[ -z "$evil" ] && pass "API refuses other sites (CORS)   " || fail "CORS other site" "allow-origin '${evil}' for https://evil.example"
 # The login page's bot check needs a site key from the API (503 = no Turnstile keys on Floci).
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: ${WEB_ORIGIN}" "${API_BASE}/api/v1/auth/config")
 [ "$code" = 200 ] && pass "login config /auth/config        200" || fail "login config" "HTTP ${code} (re-run s2-lambdas.sh)"
