@@ -161,6 +161,22 @@ describeDb('alerts and audit queries against Postgres', () => {
     expect(items[0].details.after.rules[1]).toEqual({ rule: 'key_change', enabled: false });
   });
 
+  test('turning every rule off raises an alerts_disabled alert, and a prod change after it raises none (ST-22)', async () => {
+    const r = req('admin@it.test', teamId);
+    await alerts.updateRules(client, r, [
+      { rule: 'prod_change', enabled: false }, { rule: 'key_change', enabled: false }, { rule: 'login_failures', enabled: false },
+    ]);
+    const { rows } = await client.query('SELECT rule, title, status FROM alerts WHERE team_id = $1', [teamId]);
+    expect(rows).toEqual([{ rule: 'alerts_disabled', status: 'open',
+      title: 'Alert rules turned off: prod_change, key_change, login_failures by admin@it.test' }]);
+    expect(r.pendingAlerts).toHaveLength(1);
+
+    // Turning them back on is not alerted; the prod change while they were off left its trace above.
+    await alerts.updateRules(client, r, [{ rule: 'prod_change', enabled: true }]);
+    const { rows: [{ n }] } = await client.query('SELECT count(*)::int AS n FROM alerts WHERE team_id = $1', [teamId]);
+    expect(n).toBe(1);
+  });
+
   test('GitHub delivery: failed, then retried to sent, against the real alerts table', async () => {
     const r = req('admin@it.test', teamId);
     const { id: auditId, alert } = await audit.record(client, r, { action: 'flag.toggled', details: { env: 'prod' } });

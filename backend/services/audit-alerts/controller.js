@@ -36,7 +36,8 @@ async function getAlertRules(req, res) {
   res.json({ rules: await alerts.getRules(pool, req.user.teamId) });
 }
 
-// The rule change and its alert_rules.updated audit row commit together or not at all.
+// The rule change and its alert_rules.updated audit row (and any alerts_disabled alert) commit
+// together or not at all.
 async function putAlertRules(req, res) {
   const { rules } = schema.parseAlertRules(req.body);
   const client = await pool.connect();
@@ -45,6 +46,8 @@ async function putAlertRules(req, res) {
     await client.query('BEGIN');
     const { after } = await alerts.updateRules(client, req, rules);
     await client.query('COMMIT');
+    // Turning a rule off raises an alerts_disabled alert (alerts.js): send it now, like any change.
+    await github.deliverPending(req);
     res.json({ rules: after });
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (failure) { releaseError = failure; }

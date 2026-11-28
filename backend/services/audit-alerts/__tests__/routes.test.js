@@ -172,6 +172,7 @@ describe('alert rules', () => {
 
   test('PUT saves the change and its audit row in one transaction (AUD-18)', async () => {
     const { agent, csrf } = await signIn('admin');
+    github.deliverPending.mockClear();
     await agent.put(`${api}/alert-rules`).set('X-CSRF-Token', csrf)
       .send({ rules: [{ rule: 'prod_change', enabled: false }] })
       .expect(200, { rules: [
@@ -184,6 +185,11 @@ describe('alert rules', () => {
     expect(sqls[sqls.length - 1]).toBe('COMMIT');
     expect(insertedActions(tx.query)).toEqual(['alert_rules.updated']);
     expect(tx.release).toHaveBeenCalledTimes(1);
+    // Turning prod_change off raised the always-on alerts_disabled alert inside the transaction,
+    // and it is sent after COMMIT (ST-22).
+    const alertInsert = tx.query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO alerts'));
+    expect(alertInsert[1][2]).toBe('alerts_disabled');
+    expect(github.deliverPending).toHaveBeenCalledTimes(1);
   });
 
   test('PUT with an unknown rule is 400 (AUD-19)', async () => {

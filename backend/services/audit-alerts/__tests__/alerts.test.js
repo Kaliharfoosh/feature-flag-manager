@@ -32,6 +32,45 @@ describe('candidateRule', () => {
   });
 });
 
+describe('alerts_disabled (always on)', () => {
+  const rules = (prod, key, login) => [
+    { rule: 'prod_change', enabled: prod }, { rule: 'key_change', enabled: key }, { rule: 'login_failures', enabled: login },
+  ];
+  const updated = (before, after) => row({
+    action: 'alert_rules.updated', target_type: 'alert_rules', target_id: 't1',
+    details: { before: { rules: before }, after: { rules: after } },
+  });
+
+  test('turning a rule off is a candidate; turning one on is not', () => {
+    expect(alerts.candidateRule(updated(rules(true, true, true), rules(false, true, true)))).toBe('alerts_disabled');
+    expect(alerts.candidateRule(updated(rules(false, true, true), rules(true, true, true)))).toBeNull();
+    expect(alerts.candidateRule(updated(rules(false, true, true), rules(false, true, true)))).toBeNull();
+  });
+
+  test('missing or malformed details raise nothing', () => {
+    expect(alerts.candidateRule(row({ action: 'alert_rules.updated', details: {} }))).toBeNull();
+    expect(alerts.candidateRule(row({ action: 'alert_rules.updated', details: { before: { rules: '[REDACTED]' }, after: {} } }))).toBeNull();
+  });
+
+  test('the title names every rule that went off and who did it', () => {
+    const r = updated(rules(true, true, true), rules(false, false, true));
+    expect(alerts.titleFor('alerts_disabled', r)).toBe('Alert rules turned off: prod_change, key_change by admin@acme.test');
+  });
+
+  test('it is raised without reading alert_rules, so it cannot be switched off', async () => {
+    const db = fakeDb([{ id: 'a9' }]);
+    await expect(alerts.raiseFor(db, updated(rules(true, true, true), rules(false, false, false)), 55)).resolves.toEqual({ id: 'a9' });
+    expect(db.query).toHaveBeenCalledTimes(1);
+    expect(db.calls[0].sql).toMatch(/INSERT INTO alerts/);
+    expect(db.calls[0].params[2]).toBe('alerts_disabled');
+  });
+
+  test('it is not one of the rules PUT /alert-rules can change', () => {
+    expect(alerts.RULES).not.toContain('alerts_disabled');
+    expect(alerts.ALWAYS_ON).toEqual(['alerts_disabled']);
+  });
+});
+
 describe('raiseFor', () => {
   test('no matching rule means no query at all', async () => {
     const db = fakeDb();
