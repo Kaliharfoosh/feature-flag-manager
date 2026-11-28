@@ -27,6 +27,8 @@ Terminal images show the **real command and its real output**, captured on 27 No
 | `s2-12-unauth-401.png` | §12 ST-01 (API) | No API key / no session: 401 from the right Lambda, for an evaluation, a rollout and `/keys` |
 | `s2-12-ratelimit-floci.png` | §12 rate limit, §14 | k6 through API Gateway → `ffm-eval-fn`: exactly 120 × 200 and 30 × 429 with Retry-After |
 | `s2-12-envs.png` | §12 ST-06, §13 | Same user and flags with dev, staging and prod keys on the live API: each key gets its own environment's answers (25, 10 and 7 of 28 on) |
+| `s2-12-envs-live.png` | §5, §12 ST-06, §13 | Re-run on 28 Nov 2026 (30 store flags): dev 25, staging 10, prod 7 of 30 on; same request, only the key changes. Output: `evidence/test-results/live-env-check.txt` |
+| `s2-12-env-isolation.png` | §5, §12 ST-06 | Live API, 28 Nov 2026: one flag (`gift-wrap`) answers `dev` on / `staging` off / `prod` on; a key that asks for another environment gets `400 VALIDATION_ERROR`; no key or a made-up key gets `401`. Output: `evidence/test-results/live-env-isolation.txt` |
 | `s2-14-docker.png` | §14 cost | The Floci deployment runs locally in Docker: Floci, Floci Dash and one container per Lambda |
 | `s2-stmt-tests.png` | S2 statement (tests) | Rollouts & Evaluations tests without a database: 5 suites, 98 tests passed |
 

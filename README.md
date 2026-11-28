@@ -77,15 +77,24 @@ The same codebase runs in two places:
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  B[Browser<br/>Admin / Developer] --> FE[React frontend]
-  C[Client app<br/>Acme Store] -->|API key| API
-  FE --> API[Express API<br/>Flags · Rollouts · Audit]
-  API --> DB[(Neon PostgreSQL<br/>least-privilege role)]
-  API --> GH[GitHub Issues<br/>alerts]
-  API -.AWS deployment.-> AWS[Lambda · API Gateway · SQS<br/>CloudWatch · SNS · Secrets Manager]
-```
+<p align="center">
+  <a href="docs/images/architecture.svg">
+    <img src="docs/images/architecture.png" alt="System architecture: the live deployment on Vercel and Neon (top) and the same code on AWS services in Floci (bottom), with each service coloured by the student who owns it" width="100%">
+  </a>
+  <br>
+  <sub>System architecture. Top: the live deployment on Vercel + Neon. Bottom: the same code on AWS
+  services in Floci, one Lambda per service behind API Gateway. Colours show the owner of each
+  service; dashed arrows read a secret, queue an alert or save a snapshot. Click for the full-size SVG.</sub>
+</p>
+
+On the AWS deployment each student owns three counted AWS services (IAM is used by everyone but
+not counted):
+
+| Student | Service | AWS services | Built by |
+|---|---|---|---|
+| S1 Youssef | Auth, Flags, API keys | S3 flag snapshots (versioned), KMS encryption, EventBridge `ffm-events` → SNS | [`s1-flags.sh`](infra/floci/services) |
+| S2 Habiba | Rollouts & Evaluations | API Gateway (routes + throttle), Secrets Manager (one secret per Lambda), Lambda `ffm-eval-fn` | [`s2-lambdas.sh`, `s2-website.sh`](infra/floci/services) |
+| S3 Ebrahim | Audit, Alerts, Monitoring | SQS outbox + DLQ, CloudWatch metrics + alarm, SNS `ffm-ops-alerts` | [`s3-audit.sh`](infra/floci/services) |
 
 Both deployments start from `buildApp()` in [`backend/build-app.js`](backend/build-app.js): Vercel
 mounts all three services in one function, while each Lambda mounts only its own service. Every
@@ -100,7 +109,7 @@ any of them. Full diagrams, request flows and trust boundaries are in
 | Frontend | React 19, React Router 7, Vite |
 | Backend | Node.js 22+, Express 5, zod, Helmet, express-session, csrf-sync, pino |
 | Data | PostgreSQL (Neon), connect-pg-simple, SQL migrations |
-| Cloud | Vercel (Functions, Firewall); AWS via Floci: Lambda, API Gateway, S3, Secrets Manager, SQS, SNS, CloudWatch, EventBridge Scheduler, IAM |
+| Cloud | Vercel (Functions, Firewall); AWS via Floci: Lambda, API Gateway, S3, KMS, Secrets Manager, SQS, SNS, CloudWatch, EventBridge (bus + Scheduler), SES, IAM |
 | Quality | Jest, Supertest, k6, GitHub Actions, gitleaks, `npm audit` |
 
 ## Getting started

@@ -1,0 +1,42 @@
+Feature Flag Manager: https://feature-flag-manager-cyan.vercel.app
+User: u-981    Time: 2026-11-28T16:27:59.366Z
+Same request three times; only the API key changes.
+
+Development  key ffm_dev_oWZON1...  -> HTTP 200, API says env = "dev"
+Staging      key ffm_stg_uvORyK...  -> HTTP 200, API says env = "staging"
+Production   key ffm_prd_comWLI...  -> HTTP 200, API says env = "prod"
+
+Flag                    Development  Staging      Production   
+---------------------------------------------------------------
+promo-banner-winter     ON           ON           ON           
+black-friday-2025       off          off          off          
+dark-mode               ON           ON           off          
+currency-switcher       ON           off          off          
+store-locator           ON           ON           ON           
+search-filters-v2       ON           off          off          
+live-chat               ON           ON           off          
+newsletter-popup        ON           ON           off          
+free-shipping-banner    off          off          off          
+free-shipping-banner-2  off          off          off          
+product-reviews-v2      ON           off          off          
+recommendations-ml      ON           off          off          
+size-guide              ON           ON           ON           
+stock-alerts            ON           off          off          
+wishlist-sharing        ON           off          off          
+gift-wrap               ON           off          ON           
+bundle-discounts        off          off          off          
+new-checkout            ON           off          off          
+guest-checkout          ON           ON           ON           
+address-autocomplete    ON           off          off          
+express-shipping        ON           ON           ON           
+apple-pay               ON           off          off          
+google-pay              ON           off          off          
+paypal-v1               off          off          off          
+loyalty-tiers           ON           off          off          
+one-click-reorder       ON           off          off          
+order-tracking-map      ON           off          off          
+returns-portal          ON           ON           ON           
+cart-reminders          ON           ON           off          
+dark-mode-emails        ON           off          off          
+---------------------------------------------------------------
+Flags ON                25 / 30      10 / 30      7 / 30       
