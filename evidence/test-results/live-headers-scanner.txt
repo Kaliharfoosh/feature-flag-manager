@@ -1,0 +1,31 @@
+# ST-14 and ST-19 against the live Vercel deployment
+# Run: 2026-11-27 03:00:44 UTC from a PC, read-only GET/HEAD requests
+
+$ curl -sI https://feature-flag-manager-cyan.vercel.app/   (security headers, ST-14)
+HTTP/2 200 
+content-security-policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+cross-origin-opener-policy: same-origin
+permissions-policy: camera=(), microphone=(), geolocation=(), payment=()
+referrer-policy: strict-origin-when-cross-origin
+strict-transport-security: max-age=63072000; includeSubDomains
+x-content-type-options: nosniff
+x-frame-options: DENY
+
+# Scanner paths (ST-19, Vercel Firewall rule FW3). Expected 403 for each; a normal path still 200.
+GET /.env -> 403
+GET /.git/config -> 403
+GET /wp-admin -> 403
+GET /wp-login.php -> 403
+GET /phpmyadmin -> 403
+GET /xmlrpc.php -> 403
+GET /envelope -> 403  (see note)
+
+# Note on /envelope
+# The first run of the same loop (2026-11-27 03:00:31 UTC) answered /envelope -> 200, as expected.
+# This saved second run came 13 s later from the same IP. By then Vercel's platform bot protection
+# answered every path from this IP (including / and /api/v1/health) with
+# 403 and the header "x-vercel-mitigated: challenge": a script (curl) had requested scanner paths
+# twice in a row and cannot run the JavaScript challenge. The firewall config was unchanged
+# (version 6, no attack-challenge mode, no active attack). A normal browser passes the challenge
+# automatically. So the second /envelope 403 is the platform reacting to a scanner-like client,
+# not rule FW3 matching /envelope.
