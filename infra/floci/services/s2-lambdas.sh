@@ -5,7 +5,8 @@ set -euo pipefail
 # builds all three functions. S1 and S3 add their own other AWS services in their own scripts.
 #
 #   Lambda          ffm-flags-fn   (S1 routes)   ffm-eval-fn (S2 routes)   ffm-audit-fn (S3 routes)
-#   Secrets Manager ffm/flags-db   ffm/eval-db   ffm/audit-db   (one per function)
+#   Secrets Manager ffm/flags-db   ffm/eval-db   ffm/audit-db   (one per function; the API key
+#                   pepper only in ffm/flags-db and ffm/eval-db, the two functions that hash keys)
 #   IAM             ffm-flags-role ffm-eval-role ffm-audit-role (each reads ONLY its own secret)
 #   CloudWatch Logs /aws/lambda/<function>, kept 7 days
 #   API Gateway     ffm-http-api: every path -> the right function, throttle on evaluations
@@ -102,6 +103,10 @@ awsl sts get-caller-identity >/dev/null 2>&1 \
   || { echo "Floci is not answering on ${ENDPOINT}. Start it:  docker compose -f infra/floci/docker-compose.yml up -d"; exit 1; }
 node --env-file=.env -e "process.exit(process.env.DATABASE_URL_APP ? 0 : 1)" \
   || { echo "DATABASE_URL_APP (the ffm_app login) is missing in .env."; exit 1; }
+# API keys are hashed with HMAC + this pepper. It must be the SAME value as on Vercel, because
+# Floci and Vercel share one Neon database (and so the same key hashes).
+node --env-file=.env -e "process.exit((process.env.API_KEY_PEPPER || '').length >= 32 ? 0 : 1)" \
+  || { echo "API_KEY_PEPPER (32+ characters, the same value as on Vercel) is missing in .env."; exit 1; }
 # The session secret must be the SAME in every function, or a login made through ffm-flags-fn
 # is not valid in the others. Reuse the one Lab 7's ffm/api-secrets has; else SESSION_SECRET.
 awsl secretsmanager get-secret-value --secret-id ffm/api-secrets --query SecretString --output text \
@@ -124,7 +129,8 @@ deploy_function() {
   local log_group="/aws/lambda/${fn}"
   echo "--- ${fn} (services: ${service}) ---"
 
-  # Secrets Manager: this function's database login + the shared session secret
+  # Secrets Manager: this function's database login + the shared session secret, and the API key
+  # pepper ONLY for the two functions that hash keys (flags creates them, eval checks them).
   node --env-file=.env -e "
     const fs = require('fs');
     let shared = {};
@@ -133,9 +139,10 @@ deploy_function() {
       DATABASE_URL: process.env.DATABASE_URL_APP,
       SESSION_SECRET: shared.SESSION_SECRET || process.env.SESSION_SECRET,
     };
+    if (['flags', 'eval'].includes(process.argv[3])) value.API_KEY_PEPPER = process.env.API_KEY_PEPPER;
     if (!value.SESSION_SECRET) { console.error('No SESSION_SECRET found'); process.exit(1); }
     fs.writeFileSync(process.argv[2], JSON.stringify(value));
-  " "$TMP/shared.json" "$TMP/secret.json"
+  " "$TMP/shared.json" "$TMP/secret.json" "$service"
   if awsl secretsmanager describe-secret --secret-id "$secret" >/dev/null 2>&1; then
     awsl secretsmanager put-secret-value --secret-id "$secret" --secret-string "file://$TMP/secret.json" >/dev/null
   else

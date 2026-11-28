@@ -5,9 +5,10 @@
 //
 // No secrets in the code or in the Lambda settings: on the first request we read ONE secret
 // from Secrets Manager, named by the SECRET_ID setting. It is JSON:
-//   { "DATABASE_URL": "...", "SESSION_SECRET": "..." }
+//   { "DATABASE_URL": "...", "SESSION_SECRET": "...", "API_KEY_PEPPER": "..." }
 // Each Lambda has its own secret (ffm/flags-db, ffm/eval-db, ffm/audit-db) holding its own
-// database login, and its IAM role may read only that one secret.
+// database login, and its IAM role may read only that one secret. API_KEY_PEPPER is only in the
+// secrets of the two functions that hash API keys (flags creates keys, eval checks them).
 const serverless = require('serverless-http');
 const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
 
@@ -22,6 +23,7 @@ function makeHandler(services) {
         const values = JSON.parse(secret.SecretString);
         // Copy only the names we expect, BEFORE build-app.js loads db/pool.js and the session setup
         for (const name of ['DATABASE_URL', 'SESSION_SECRET']) process.env[name] = values[name];
+        if (values.API_KEY_PEPPER) process.env.API_KEY_PEPPER = values.API_KEY_PEPPER;
       }
       const { buildApp } = require('../build-app');
       const app = buildApp({ services });
