@@ -45,6 +45,8 @@ const RULES = {
   prod_change: ['Production changes', 'Any change in Production: a toggle, a rollout or a rule.'],
   key_change: ['API key changes', 'An API key is created or revoked.'],
   login_failures: ['Repeated failed logins', 'Many failed sign-ins for this team in a short time.'],
+  // Always on, so it has no switch below; listed here only to label its alerts.
+  alerts_disabled: ['Alert rules turned off', 'An Admin switched one of the rules above off.'],
 }
 
 const STATUS = {

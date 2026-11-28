@@ -441,6 +441,7 @@ An audit event as returned by the API:
 
 - Errors: `400` (unknown rule name), `401`, `403`.
 - Audit: `alert_rules.updated`.
+- Turning any rule from on to off also raises an `alerts_disabled` alert (GitHub issue). That rule is always on and is not part of this list, so it cannot be switched off here (ST-22).
 
 ### POST /alerts/:auditId/github-issue — create (or retry) the GitHub issue for an alert
 
